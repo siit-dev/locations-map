@@ -40,7 +40,7 @@ export interface MapboxPopupInstance {
 }
 
 export interface MapboxGLModule {
-  accessToken?: string;
+  accessToken: string;
   Map: new (options: Record<string, any>) => MapboxMapInstance;
   Marker: new (options?: Record<string, any>) => MapboxMarkerInstance;
   Popup: new (options?: Record<string, any>) => MapboxPopupInstance;

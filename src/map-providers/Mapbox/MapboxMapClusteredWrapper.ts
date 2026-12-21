@@ -363,7 +363,13 @@ export default class MapboxMapClusteredWrapper extends MapboxMapWrapper implemen
     }
 
     const originalSettings = marker.originalSettings;
-    if (!originalSettings || !this.visibleMarkerFilter(originalSettings)) {
+    // setData is asynchronous. A tile from the previous source can still refer to
+    // this index, and its stale key would later remove the replacement marker.
+    if (
+      !originalSettings ||
+      originalSettings.location?.id != feature.properties.locationId ||
+      !this.visibleMarkerFilter(originalSettings)
+    ) {
       return null;
     }
 

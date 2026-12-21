@@ -561,3 +561,27 @@ it('removes a visible clustered point only through managed-marker cleanup', asyn
 
   expect(visiblePoint.remove).toHaveBeenCalledTimes(1);
 });
+
+it('ignores a stale feature when a replacement reuses its index', async () => {
+  const wrapper = new MapboxMapClusteredWrapper({ apiSettings: { accessToken: 'token' }, mapboxgl });
+  await initialize(wrapper);
+  const map = MockMap.instances[0];
+  const point = (locationId: number) => ({
+    geometry: { type: 'Point', coordinates: [1, 2] },
+    properties: { locationId, markerIndex: 0 },
+  });
+  wrapper.addMapMarkers([makeMarker(1)]);
+  map.features = [point(1)];
+  map.emit('load');
+
+  wrapper.addMapMarkers([makeMarker(2)]);
+  const replacement = MockMarker.instances[1];
+  map.emit('moveend');
+  expect(replacement.addTo).not.toHaveBeenCalled();
+
+  map.features = [point(2)];
+  map.emit('sourcedata');
+  map.emit('sourcedata');
+  expect(replacement.addTo).toHaveBeenCalledTimes(1);
+  expect(replacement.remove).not.toHaveBeenCalled();
+});
