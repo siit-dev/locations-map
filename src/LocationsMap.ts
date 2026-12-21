@@ -762,6 +762,7 @@ export default class LocationsMap {
    * create the map markers and the clusterer
    */
   protected createMapMarkers = () => {
+    const selectedId = this.selectedMarker?.location?.id;
     this.#markers = this.#locations.map(location => {
       return {
         latitude: location.latitude as number,
@@ -769,7 +770,12 @@ export default class LocationsMap {
         location,
       };
     });
-    return this.mapWrapper?.addMapMarkers(this.#markers);
+    const mapWrapper = this.mapWrapper?.addMapMarkers(this.#markers);
+
+    // The popup of the selected location can close with the marker that the new one replaces.
+    const selectedMarker = this.#markers.find(({ location }) => selectedId != null && location?.id == selectedId);
+    if (selectedMarker) this.selectMarker(selectedMarker);
+    return mapWrapper;
   };
 
   /**

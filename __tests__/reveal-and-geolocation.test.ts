@@ -96,6 +96,23 @@ it('does not turn the page or scroll by default, nor when the content is updated
   expect(scrollIntoView).not.toHaveBeenCalled();
 });
 
+it('keeps the selected location when the markers are replaced', async () => {
+  const { container, map, mapProvider, focused } = await createMap();
+  map.openLocation({ id: 'gid://3' });
+  mapProvider.addMapMarkers = () => container.dispatchEvent(new CustomEvent('closedPopup.locationsMap'));
+  mapProvider.displayMarkerTooltip.mockClear();
+
+  (map as any).createMapMarkers();
+
+  expect(map.selectedMarker?.location?.id).toBe('gid://3');
+  expect(focused()).toEqual(['gid://3']);
+  expect(mapProvider.displayMarkerTooltip).toHaveBeenCalledWith(map.mapMarkers[3], expect.stringContaining('Store 3'));
+
+  map.closePopups();
+  (map as any).createMapMarkers();
+  expect(map.selectedMarker).toBeNull();
+});
+
 it('lets the page scroll by itself', async () => {
   const { click, container, focused } = await createMap();
   container.addEventListener('revealLocation.locationsMap', event => event.preventDefault());
