@@ -1,10 +1,9 @@
 /// <reference types="google.maps" />
-/// <reference path="../node_modules/@types/leaflet/index.d.ts" />
+/// <reference types="leaflet" />
 
 import { MarkerClustererOptions } from '@googlemaps/markerclustererplus';
-import { AutocompleteProvider, GoogleIcon } from '.';
-import MapsWrapperInterface from './map-providers/MapsWrapperInterface';
-import { PaginationProvider } from '.';
+import { AdvancedPaginationProvider, AutocompleteProvider, GoogleIcon, PaginationProvider } from '..';
+import MapsWrapperInterface from '../map-providers/MapsWrapperInterface';
 
 export interface LocationData {
   id: string | number;
@@ -37,7 +36,7 @@ export interface LocationContainerSettings {
   displaySearch?: boolean;
   mapProvider?: MapsWrapperInterface | null;
   searchProvider?: SearchProvider | null;
-  paginationProvider?: PaginationProvider | null;
+  paginationProvider?: PaginationProvider | AdvancedPaginationProvider | null;
   autocompleteProvider?: AutocompleteProvider | null;
   filters?: string[];
   icon?: Icon | null;

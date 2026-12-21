@@ -234,7 +234,7 @@ const autocompleteProvider = new GooglePlacesAutocompleteProvider({
 });
 ```
 
-Google Places data is subject to the current Google Maps Platform Terms and Places policies. Use this provider with a Google map, not a Leaflet or Mapbox map, and do not persist Places prediction or detail content in application storage. This implementation keeps predictions internal and requests only the Essentials `location` and `formattedAddress` fields after selection; follow Google's current retention and attribution requirements for any data your application handles.
+Google Places data is subject to the current Google Maps Platform Terms and Places policies. Use this provider with a Google map and keep prediction and detail content out of application storage. After selection the provider requests `location` and `formattedAddress`. With `searchByArea` enabled, the same request also retrieves `viewport` and `addressComponents` so that country and region predictions use the same filters as geocoder results.
 
 `GooglePlacesAutocompleteProvider` is only for suggestions. Form Enter and other fallback searches continue through the configured `GoogleMapsGeocoderProvider`, which also retains its existing `originalInfo` behavior. The provider is available from the package root and as `@smartimpact-it/locations-map/GooglePlacesAutocompleteProvider`.
 

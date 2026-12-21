@@ -1,4 +1,2 @@
-import GooglePlacesAutocompleteProvider from './GooglePlacesAutocompleteProvider';
-
-export type { GooglePlacesAutocompleteProviderOptions } from './GooglePlacesAutocompleteProvider';
-export default GooglePlacesAutocompleteProvider;
+export { GooglePlacesAutocompleteProvider as default } from '../index.js';
+export type { GooglePlacesAutocompleteProviderOptions } from '../index.js';

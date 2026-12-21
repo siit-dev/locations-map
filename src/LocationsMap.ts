@@ -7,7 +7,6 @@ import {
   SearchResult,
   LocationContainerSettings,
   LocationData,
-  PaginationProvider,
   Position,
   AutocompleteProvider,
   AutocompleteResult,
@@ -83,7 +82,7 @@ export default class LocationsMap {
 
   protected mapWrapper?: MapsWrapperInterface | null;
   protected searchProvider?: SearchProvider | null;
-  protected paginationProvider?: PaginationProvider | null;
+  protected paginationProvider?: LocationContainerSettings['paginationProvider'];
   protected autocompleteProvider?: AutocompleteProvider | null;
 
   protected uiContainer: HTMLElement;

@@ -17,7 +17,7 @@ const placeTypes: [NonNullable<SearchResult['placeType']>, string[]][] = [
   ['region', ['administrative_area_level_1', 'administrative_area_level_2']],
 ];
 
-const getPlaceType = ({ types }: google.maps.GeocoderResult): SearchResult['placeType'] =>
+export const getGooglePlaceType = (types: string[]): SearchResult['placeType'] =>
   placeTypes.find(([, googleTypes]) => googleTypes.some(type => types?.includes(type)))?.[0];
 
 export default class GoogleMapsGeocoderProvider implements SearchProvider {
@@ -49,7 +49,7 @@ export default class GoogleMapsGeocoderProvider implements SearchProvider {
                   originalInfo: item,
                   bounds: (item.geometry.bounds || item.geometry.viewport)?.toJSON(),
                   country: getCountry(item),
-                  placeType: getPlaceType(item),
+                  placeType: getGooglePlaceType(item.types),
                 };
               }) || [];
             resolve(this.results);

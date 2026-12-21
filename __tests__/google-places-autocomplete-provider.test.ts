@@ -344,6 +344,35 @@ it('uses prediction text when formattedAddress is missing and skips missing loca
   expect(onSelect).toHaveBeenCalledTimes(1);
 });
 
+it('uses the prediction type and the same Details response for area filtering', async () => {
+  const { provider, input, onSelect } = setupProvider();
+  provider.setup({ input, onSelect, getResults: jest.fn(), searchByArea: true });
+  const bounds = { north: 51.55, south: 49.5, east: 6.41, west: 2.39 };
+  const fetchFields = jest.fn().mockResolvedValue(undefined);
+  const prediction = {
+    ...makePrediction('Belgique', {
+      location: { lat: 50.64, lng: 4.67 },
+      viewport: { toJSON: () => bounds },
+      addressComponents: [{ types: ['country'], shortText: 'BE', longText: 'Belgique' }],
+      fetchFields,
+    }),
+    types: ['country', 'political'],
+  };
+  input.dispatchEvent(new CustomEvent('selection', { detail: { selection: { value: { prediction } } } }));
+  await flushPromises();
+  expect(fetchFields).toHaveBeenCalledTimes(1);
+  expect(fetchFields).toHaveBeenCalledWith({
+    fields: ['location', 'formattedAddress', 'viewport', 'addressComponents'],
+  });
+  expect(onSelect).toHaveBeenCalledWith(
+    expect.objectContaining({
+      placeType: 'country',
+      country: { code: 'BE', name: 'Belgique' },
+      bounds,
+    }),
+  );
+});
+
 it('swallows selection failures, leaves the map callback untouched, and rotates the session', async () => {
   const google = setupGoogle();
   const place = {

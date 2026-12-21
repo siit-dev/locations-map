@@ -13,6 +13,7 @@ export interface AutoCompleteConfig {
   placeHolder?: string;
   threshold?: number;
   debounce?: number;
+  submit?: boolean;
   wrapper?: boolean;
   searchEngine?: string | Function;
   diacritics?: boolean;

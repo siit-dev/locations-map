@@ -2,6 +2,7 @@ import autoComplete from '@tarekraafat/autocomplete.js';
 import Autocomplete from './Autocomplete';
 import { AutocompleteSetupSettings } from './AutocompleteProvider.d';
 import { SearchResult } from '../types/interfaces';
+import { getGooglePlaceType } from '../search-providers/GoogleMapsGeocoderProvider';
 import type { AutoCompleteConfig } from '../types/autocomplete-config';
 
 const placesRequestOptionKeys = [
@@ -66,6 +67,7 @@ export default class GooglePlacesAutocompleteProvider extends Autocomplete {
   private sessionToken?: google.maps.places.AutocompleteSessionToken;
   private suggestions: GooglePlacesPredictionItem[] = [];
   private requestVersion = 0;
+  private pendingSelection?: number;
   private cleanupInputListeners?: () => void;
   private attributionElement?: HTMLElement;
 
@@ -75,13 +77,15 @@ export default class GooglePlacesAutocompleteProvider extends Autocomplete {
     this.requestOptions = requestOptions;
   }
 
-  setup = ({ input: setupInput, onSelect }: AutocompleteSetupSettings): this => {
+  setup = ({ input: setupInput, onSelect, getResults, searchByArea = false }: AutocompleteSetupSettings): this => {
     this.removeAttribution();
     this.autocomplete?.unInit?.();
     this.cleanupInputListeners?.();
     // The previous typing session ends with its input: start a fresh token, and drop its in-flight requests.
     this.resetSession();
 
+    // Typing uses Places. The inherited getResults still handles a submitted query through the geocoder.
+    this.resultLoader = getResults;
     this.input = setupInput;
     if (!this.input) {
       throw new Error('Autocomplete input is not defined');
@@ -98,10 +102,11 @@ export default class GooglePlacesAutocompleteProvider extends Autocomplete {
         : configuredResultsList;
 
     this.autocomplete = new autoComplete({
+      submit: true,
       ...this.settings,
       resultsList,
       data: {
-        src: (query: string) => this.getSuggestions(query),
+        src: (query: string) => this.knownResults ?? this.getSuggestions(query),
         keys: ['title'],
         cache: false,
       },
@@ -109,27 +114,46 @@ export default class GooglePlacesAutocompleteProvider extends Autocomplete {
     });
 
     const onSelection = (event: Event) => {
-      const selection = (event as CustomEvent<{ selection?: { value?: GooglePlacesPredictionItem } }>).detail
-        ?.selection;
-      void this.selectPrediction(selection?.value?.prediction, onSelect);
+      const { selection, event: original } = (
+        event as CustomEvent<{
+          selection?: { value?: GooglePlacesPredictionItem };
+          event?: KeyboardEvent;
+        }>
+      ).detail;
+      if (!selection?.value?.prediction) return;
+      // Enter on a highlighted prediction must not also submit the form and cancel its Details request.
+      if (original?.key === 'Enter' || original?.keyCode === 13) original.preventDefault();
+      void this.selectPrediction(selection.value.prediction, onSelect, searchByArea);
     };
     this.input.addEventListener('selection', onSelection);
 
     const input = this.input;
     const form = input.form;
-    const resetIfEmpty = () => {
+    const onInput = () => {
+      // An edit supersedes a selection immediately, before the next debounced request.
+      this.requestVersion++;
+      this.autocomplete.close?.();
       if (!input.value.trim()) {
         this.resetSession();
       }
     };
-    const resetOnBlur = () => this.resetSession();
+    const resetOnBlur = () => {
+      // Tab and pointer selection can move focus while Details is still loading.
+      if (this.pendingSelection !== this.requestVersion) this.resetSession();
+    };
     const resetOnFormReset = () => this.resetSession();
     // Enter submits the form to the geocoder fallback without blurring the input, so blur alone misses it.
-    const resetOnFormSubmit = () => this.resetSession();
+    const resetOnFormSubmit = () => {
+      this.autocomplete.close?.();
+      this.resetSession();
+    };
     const resetOnClear = () => this.resetSession();
-    const hideAttribution = () => this.removeAttribution();
+    const hideAttribution = () => {
+      this.autocomplete.cursor = -1;
+      this.removeAttribution();
+    };
 
-    input.addEventListener('input', resetIfEmpty);
+    input.addEventListener('input', onInput);
     input.addEventListener('blur', resetOnBlur);
     form?.addEventListener('reset', resetOnFormReset);
     form?.addEventListener('submit', resetOnFormSubmit);
@@ -137,7 +161,7 @@ export default class GooglePlacesAutocompleteProvider extends Autocomplete {
     input.addEventListener('close', hideAttribution);
     this.cleanupInputListeners = () => {
       input.removeEventListener('selection', onSelection);
-      input.removeEventListener('input', resetIfEmpty);
+      input.removeEventListener('input', onInput);
       input.removeEventListener('blur', resetOnBlur);
       form?.removeEventListener('reset', resetOnFormReset);
       form?.removeEventListener('submit', resetOnFormSubmit);
@@ -255,19 +279,19 @@ export default class GooglePlacesAutocompleteProvider extends Autocomplete {
   };
 
   private selectPrediction = async (
-    prediction: google.maps.places.PlacePrediction | undefined,
+    prediction: google.maps.places.PlacePrediction,
     onSelect: (selected: SearchResult) => any | void,
+    searchByArea: boolean,
   ): Promise<void> => {
     const selectionVersion = ++this.requestVersion;
+    this.pendingSelection = selectionVersion;
     this.resetSessionData();
 
     try {
-      if (!prediction) {
-        return;
-      }
-
       const place = prediction.toPlace();
-      await place.fetchFields({ fields: ['location', 'formattedAddress'] });
+      const fields = ['location', 'formattedAddress'];
+      if (searchByArea) fields.push('viewport', 'addressComponents');
+      await place.fetchFields({ fields });
 
       // A second selection supersedes this one while its details are loading.
       if (selectionVersion !== this.requestVersion) {
@@ -276,11 +300,18 @@ export default class GooglePlacesAutocompleteProvider extends Autocomplete {
 
       const result = this.normalizePlace(place, prediction);
       if (result) {
+        if (searchByArea) {
+          const country = place.addressComponents?.find(component => component.types.includes('country'));
+          result.placeType = getGooglePlaceType(prediction.types);
+          result.bounds = place.viewport?.toJSON();
+          if (country?.shortText) result.country = { code: country.shortText, name: country.longText || undefined };
+        }
         await onSelect(result);
       }
     } catch (_error) {
       // Places failures should not reject autoComplete.js event handling or move the map.
     } finally {
+      if (this.pendingSelection === selectionVersion) this.pendingSelection = undefined;
       if (selectionVersion === this.requestVersion) {
         this.resetSession();
       }
