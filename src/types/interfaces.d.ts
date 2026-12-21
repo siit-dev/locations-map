@@ -88,7 +88,8 @@ export interface SearchOptions {
 export interface SearchProvider {
   search: (searchFor: string, options?: SearchOptions) => Promise<SearchResult[]>;
   searchZip: (searchFor: string, options?: SearchOptions) => Promise<SearchResult[]>;
-  getAutocompleteData: () => AutocompleteResult[];
+  /** Format this request's results. Without an argument, use the latest response. */
+  getAutocompleteData: (results?: SearchResult[]) => AutocompleteResult[];
 }
 
 export interface SearchResult {

@@ -1,6 +1,7 @@
 import { AutocompleteResult, LocationsMap, SearchResult } from '..';
 
 export interface AutocompleteSetupSettings {
+  searchByArea?: boolean;
   getResults: (query?: string) => Promise<AutocompleteResult[]>;
   input: HTMLInputElement | null;
   onSelect: (selected: SearchResult) => any | void;

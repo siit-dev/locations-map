@@ -73,8 +73,8 @@ export default class GoogleMapsGeocoderProvider implements SearchProvider {
     return this._search(searchFor, options);
   };
 
-  getAutocompleteData = (): AutocompleteResult[] => {
-    return this.results.map(result => {
+  getAutocompleteData = (results = this.results): AutocompleteResult[] => {
+    return results.map(result => {
       return {
         title: result.name,
         result,

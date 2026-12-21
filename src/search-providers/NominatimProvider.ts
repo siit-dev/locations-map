@@ -103,8 +103,8 @@ export default class NominatimProvider implements SearchProvider {
     return this._callAPI(url);
   };
 
-  getAutocompleteData = (): AutocompleteResult[] => {
-    return this.results.map(result => {
+  getAutocompleteData = (results = this.results): AutocompleteResult[] => {
+    return results.map(result => {
       return {
         title: result.name,
         result,

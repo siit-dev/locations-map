@@ -146,13 +146,16 @@ it('keeps the selected location when the markers are replaced', async () => {
   mapProvider.displayMarkerTooltip.mockClear();
 
   (map as any).createMapMarkers();
+  map.updateContent();
 
   expect(map.selectedMarker?.location?.id).toBe('gid://3');
   expect(focused()).toEqual(['gid://3']);
+  expect(mapProvider.displayMarkerTooltip).toHaveBeenCalledTimes(1);
   expect(mapProvider.displayMarkerTooltip).toHaveBeenCalledWith(map.mapMarkers[3], expect.stringContaining('Store 3'));
 
   map.closePopups();
   (map as any).createMapMarkers();
+  map.updateContent();
   expect(map.selectedMarker).toBeNull();
 });
 

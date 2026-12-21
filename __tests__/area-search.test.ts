@@ -112,6 +112,19 @@ it('finds the locations of a country, and not the ones of its neighbors inside i
   expect(mapProvider.fitBounds).toHaveBeenCalledWith({ north: 51.05, south: 49.68, west: 3.72, east: 5.82 });
 });
 
+it('closes the cross-border fallback when a later batch adds a store in the country', async () => {
+  const { map, mapProvider, ids, container } = await createMap(MONACO);
+  mapProvider.map = {};
+  await map.doSearch();
+  expect(map.openLocation({ id: 'nice' })).toBe(true);
+  const popup = jest.fn();
+  container.addEventListener('showPopup.locationsMap', popup);
+  map.setLocations([...LOCATIONS, { id: 'monaco', latitude: 43.74, longitude: 7.42, country: 'Monaco' }]);
+  expect(ids()).toEqual(['monaco']);
+  expect(map.selectedMarker).toBeNull();
+  expect(popup).not.toHaveBeenCalled();
+});
+
 it('keeps searching around the center of the country by default', async () => {
   const { map, mapProvider, ids } = await createMap(BELGIUM, {
     searchByArea: false,

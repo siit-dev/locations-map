@@ -67,8 +67,7 @@ export default class LocationsMap {
   #foundPlaces = new WeakMap<AutocompleteResult[], AutocompleteResult[]>();
 
   // The answers of the geocoder and of the browser can arrive in another order than the requests.
-  #searchCount = 0;
-  #pendingSearch: number | null = null;
+  #requestVersion = 0;
   #isNothingFound = false;
 
   // Only with `searchByArea`: the place whose results are displayed, and the area that the map shows for them.
@@ -632,8 +631,11 @@ export default class LocationsMap {
    */
   #updateMap(update: () => void): void {
     this.#isUpdatingMap = true;
-    update();
-    this.#isUpdatingMap = false;
+    try {
+      update();
+    } finally {
+      this.#isUpdatingMap = false;
+    }
   }
 
   /**
@@ -692,13 +694,18 @@ export default class LocationsMap {
     this.updateLocationsListContent();
     this.#goToRevealedLocation();
 
-    if (keepPopupsOpen) {
-      if (this.selectedMarker) {
-        // regenerate the popup content
-        this.selectMarker(this.selectedMarker);
-      }
-    } else {
+    if (!keepPopupsOpen) {
       this.closePopups();
+    } else if (this.selectedMarker) {
+      // Another batch can turn a cross-border distance search into a country match.
+      // Reopen only once, with the replacement marker and the final filtered list.
+      const id = this.selectedMarker.location?.id;
+      const marker = this.#markers.find(item => id != null && item.location?.id == id);
+      if (marker && this.#filteredLocations.some(location => location.id == id)) {
+        this.selectMarker(marker);
+      } else {
+        this.closePopups();
+      }
     }
     this.showResultsArea();
 
@@ -771,11 +778,14 @@ export default class LocationsMap {
 
     // trigger geolocation
     if (this.settings.geolocateOnStart && navigator.geolocation) {
+      // Even a reset supersedes the initial request, including while its timer is pending.
+      const superseded = () => this.#requestVersion !== 0 || this.hasClientAddress;
       setTimeout(() => {
+        if (superseded()) return;
         navigator.geolocation.getCurrentPosition(
           position => {
             // The client can search, or ask for their position, before the browser answers.
-            if (this.hasClientAddress) return;
+            if (superseded()) return;
             if (this.dispatchEvent('geolocated', { detail: { position } })) {
               this.hasClientAddress = true;
               this.geolocalized = true;
@@ -785,7 +795,7 @@ export default class LocationsMap {
             }
           },
           error => {
-            if (this.hasClientAddress) return;
+            if (superseded()) return;
             // The client didn't ask for it, so there is no alert.
             const { message } = error;
             this.dispatchEvent('geolocationFailed', { detail: { message, error, isAutomatic: true } });
@@ -808,7 +818,6 @@ export default class LocationsMap {
    * create the map markers and the clusterer
    */
   protected createMapMarkers = () => {
-    const selectedId = this.selectedMarker?.location?.id;
     this.#markers = this.#locations.map(location => {
       return {
         latitude: location.latitude as number,
@@ -816,12 +825,9 @@ export default class LocationsMap {
         location,
       };
     });
-    const mapWrapper = this.mapWrapper?.addMapMarkers(this.#markers);
-
-    // The popup of the selected location can close with the marker that the new one replaces.
-    const selectedMarker = this.#markers.find(({ location }) => selectedId != null && location?.id == selectedId);
-    if (selectedMarker) this.selectMarker(selectedMarker);
-    return mapWrapper;
+    // Replacing a marker can fire a close event. updateContent reconciles the selection after filtering.
+    this.#updateMap(() => this.mapWrapper?.addMapMarkers(this.#markers));
+    return this.mapWrapper;
   };
 
   /**
@@ -854,10 +860,10 @@ export default class LocationsMap {
     if (this.searchInput) {
       this.autocompleteProvider?.setup({
         getResults: this.getAutocompleteResults,
+        searchByArea: !!this.settings.searchByArea,
         input: this.searchInput,
         onSelect: (selected: SearchResult) => {
-          this.#searchCount++;
-          this.#pendingSearch = null;
+          this.#requestVersion++;
           this.updateFromSearch(selected);
         },
       });
@@ -1225,15 +1231,14 @@ export default class LocationsMap {
    * trigger geolocation
    */
   geolocate = (): Promise<GeolocationPosition> => {
-    const searchCount = this.#searchCount;
+    const request = ++this.#requestVersion;
     return new Promise((resolve, reject) => {
       if (navigator.geolocation) {
         navigator.geolocation.getCurrentPosition(
           position => {
             // The client can search for a place before the browser answers.
-            const isLastRequest = searchCount === this.#searchCount;
+            const isLastRequest = request === this.#requestVersion;
             if (isLastRequest && this.dispatchEvent('geolocated', { detail: { position } })) {
-              this.#pendingSearch = null;
               this.hasClientAddress = true;
               this.geolocalizedByUserAction = true;
               this.hasSelectedSearchLocation = false;
@@ -1247,8 +1252,11 @@ export default class LocationsMap {
             resolve(position);
           },
           error => {
-            this.onGeolocationFailed(error.message, error);
-            console.error(error);
+            // Still reject the caller's promise, but don't show an error for an obsolete request.
+            if (request === this.#requestVersion) {
+              this.onGeolocationFailed(error.message, error);
+              console.error(error);
+            }
             reject(error);
           },
           this.settings.geolocationOptions,
@@ -1327,7 +1335,7 @@ export default class LocationsMap {
    */
   doSearch = async () => {
     const searchValue = this.searchInput ? this.searchInput.value : '';
-    this.#pendingSearch = null;
+    const request = ++this.#requestVersion;
     this.#isNothingFound = false;
 
     if (!searchValue.trim().length && this.settings.searchByArea) {
@@ -1347,13 +1355,10 @@ export default class LocationsMap {
 
       this.updateContent();
     } else {
-      const search = ++this.#searchCount;
-      this.#pendingSearch = search;
       const results = this.autocompleteProvider?.getResults
         ? await this.autocompleteProvider.getResults(searchValue)
         : await this.getAutocompleteResults(searchValue);
-      if (this.#pendingSearch !== search) return;
-      this.#pendingSearch = null;
+      if (request !== this.#requestVersion) return;
 
       // Without locations near any of the places, the list and the map show it too, instead of the previous results.
       const place = results[0] || this.#foundPlaces.get(results)?.[0];
@@ -1383,8 +1388,9 @@ export default class LocationsMap {
   ): Promise<AutocompleteResult[]> => {
     if (!this.searchInput) return [];
 
-    await this.getSearchResults(searchValue);
-    const places = this.searchProvider?.getAutocompleteData() || [];
+    // The provider's latest response may already belong to another query or another map.
+    const response = await this.getSearchResults(searchValue);
+    const places = this.searchProvider?.getAutocompleteData(response) || [];
     let results = places;
 
     // Limit the results only to those that have locations in the maxDistance area.
@@ -1423,7 +1429,7 @@ export default class LocationsMap {
     }
 
     if (this.hasClientAddress) this.#revealedId = null;
-    this.#pendingSearch = null;
+    this.#requestVersion++;
     this.#isNothingFound = false;
     this.#searchResult = null;
     this.#isMapFollowingResults = false;

@@ -11,7 +11,7 @@ declare global {
         index: number;
         key: string;
         match: string;
-        value?: Record<string, any>;
+        value: Record<string, any>;
       };
     }>;
   }

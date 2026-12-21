@@ -3,7 +3,7 @@ jest.mock('leaflet/dist/images/marker-icon.png', () => 'marker-icon');
 jest.mock('leaflet/dist/images/marker-icon-2x.png', () => 'marker-icon-2x');
 jest.mock('leaflet/dist/images/marker-shadow.png', () => 'marker-shadow');
 
-import { Autocomplete, LocationsMap } from '../src';
+import { Autocomplete, GoogleMapsGeocoderProvider, LocationsMap } from '../src';
 
 // The geocoder and the browser answer when the test says so, in any order.
 const flushPromises = () => new Promise<void>(resolve => setTimeout(resolve, 0));
@@ -102,6 +102,61 @@ const mockPosition = () => {
 
 afterEach(() => {
   Reflect.deleteProperty(navigator, 'geolocation');
+  Reflect.deleteProperty(globalThis, 'google');
+});
+
+it('keeps the submitted Google response when another callback runs before the promise resumes', async () => {
+  const callbacks: Record<string, (items: unknown[], status: string) => void> = {};
+  const geocode = ({ address }: { address: string }, callback: (typeof callbacks)[string]) => {
+    callbacks[address] = callback;
+  };
+  (globalThis as any).google = { maps: { Geocoder: jest.fn(() => ({ geocode })), GeocoderStatus: { OK: 'OK' } } };
+  const answer = ({ name, latitude, longitude }: typeof LILLE) =>
+    callbacks[name](
+      [{ formatted_address: name, geometry: { location: { lat: () => latitude, lng: () => longitude } } }],
+      'OK',
+    );
+  const { submit, ids } = await createMap({ searchByArea: true, searchProvider: new GoogleMapsGeocoderProvider() });
+  const first = submit('Tokyo');
+  const last = submit('Lille');
+  answer(LILLE);
+  answer(TOKYO);
+  await Promise.all([first, last]);
+  expect(ids()).toEqual(['lille']);
+});
+
+it('ignores a pending position after reset or a more recent position', async () => {
+  const getCurrentPosition = jest.fn();
+  Object.defineProperty(navigator, 'geolocation', { configurable: true, value: { getCurrentPosition } });
+  const { map, container, ids } = await createMap({ searchByArea: true });
+  const pending = map.geolocate();
+  container.querySelector('form')!.reset();
+  getCurrentPosition.mock.calls[0][0](NICE);
+  await pending;
+  expect(map.hasClientAddress).toBe(false);
+
+  const first = map.geolocate();
+  const last = map.geolocate();
+  getCurrentPosition.mock.calls[2][0]({ coords: LILLE });
+  getCurrentPosition.mock.calls[1][0](NICE);
+  await Promise.all([first, last]);
+  expect(ids()).toEqual(['lille']);
+});
+
+it('rejects a stale refusal without displaying it over newer results', async () => {
+  const getCurrentPosition = jest.fn();
+  Object.defineProperty(navigator, 'geolocation', { configurable: true, value: { getCurrentPosition } });
+  const { map, container, answers, submit } = await createMap();
+  const failure = jest.fn((event: Event) => event.preventDefault());
+  container.addEventListener('geolocationFailed.locationsMap', failure);
+  const pending = map.geolocate();
+  const search = submit('Lille');
+  await answers.Lille();
+  await search;
+  const denied = { message: 'denied' };
+  getCurrentPosition.mock.calls[0][1](denied);
+  await expect(pending).rejects.toBe(denied);
+  expect(failure).not.toHaveBeenCalled();
 });
 
 it('ignores the automatic position after a search', async () => {
