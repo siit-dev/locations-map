@@ -1,4 +1,4 @@
-import { AutocompleteResult, SearchProvider, SearchResult } from '../types/interfaces';
+import { AutocompleteResult, SearchOptions, SearchProvider, SearchResult } from '../types/interfaces';
 
 interface NominatimResult {
   lat: number;
@@ -11,6 +11,26 @@ interface NominatimResult {
   address?: { country?: string; country_code?: string };
 }
 
+// The other types, such as "municipality", are towns in some countries and areas in others.
+const placeTypes: Record<string, SearchResult['placeType']> = {
+  country: 'country',
+  state: 'region',
+  region: 'region',
+  province: 'region',
+  state_district: 'region',
+  county: 'region',
+  city: 'city',
+  town: 'city',
+  village: 'city',
+  hamlet: 'city',
+  borough: 'city',
+  city_district: 'city',
+  suburb: 'city',
+  quarter: 'city',
+  neighbourhood: 'city',
+  postcode: 'city',
+};
+
 const getBounds = ({ boundingbox }: NominatimResult): SearchResult['bounds'] => {
   if (!boundingbox) return undefined;
   const [south, north, west, east] = boundingbox.map(parseFloat);
@@ -19,7 +39,6 @@ const getBounds = ({ boundingbox }: NominatimResult): SearchResult['bounds'] => 
 
 export default class NominatimProvider implements SearchProvider {
   results: SearchResult[] = [];
-  searchByArea: boolean = false;
 
   _callAPI = async (url: string): Promise<SearchResult[]> => {
     return fetch(window.location.protocol + url, {
@@ -45,7 +64,7 @@ export default class NominatimProvider implements SearchProvider {
             country: item.address?.country_code
               ? { code: item.address.country_code, name: item.address.country }
               : undefined,
-            isCountry: item.addresstype === 'country',
+            placeType: placeTypes[item.addresstype || ''],
           };
         });
 
@@ -70,15 +89,15 @@ export default class NominatimProvider implements SearchProvider {
     return this._callAPI(`//nominatim.openstreetmap.org/search?${parameters}`);
   };
 
-  search = async (searchFor: string): Promise<SearchResult[]> => {
-    if (this.searchByArea) return this.searchAnyPlace(searchFor);
+  search = async (searchFor: string, { searchByArea }: SearchOptions = {}): Promise<SearchResult[]> => {
+    if (searchByArea) return this.searchAnyPlace(searchFor);
 
     const url = `//nominatim.openstreetmap.org/search?format=json&city=${searchFor}`;
     return this._callAPI(url);
   };
 
-  searchZip = (searchFor: string): Promise<SearchResult[]> => {
-    if (this.searchByArea) return this.searchAnyPlace(searchFor);
+  searchZip = (searchFor: string, { searchByArea }: SearchOptions = {}): Promise<SearchResult[]> => {
+    if (searchByArea) return this.searchAnyPlace(searchFor);
 
     const url = `//nominatim.openstreetmap.org/search?format=json&postalcode=${searchFor}`;
     return this._callAPI(url);

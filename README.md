@@ -368,7 +368,7 @@ const settings = {
 
 const paginationProvider = new Pagination(settings);
 
-new LocationsMap({
+new LocationsMap(container, {
   //...
   paginationProvider: new Pagination(),
   //...
@@ -382,7 +382,7 @@ new LocationsMap({
 ```javascript
 import { AdvancedPagination } from '@smartimpact-it/locations-map';
 
-new LocationsMap({
+new LocationsMap(container, {
   //...
   paginationProvider: new AdvancedPagination({
     itemsPerPage: 10,
@@ -404,7 +404,7 @@ You can setup autocomplete for the search input field by using the `autocomplete
 The library contains a default `Autocomplete` class, using [`@tarekraafat/autocomplete.js`](https://tarekraafat.github.io/autoComplete.js/), but you can create your own autocomplete provider by implementing the `AutocompleteProvider` typescript interface.
 
 ```javascript
-new LocationsMap({
+new LocationsMap(container, {
   //...
   autocompleteProvider: new Autocomplete(),
   //...
@@ -425,12 +425,13 @@ locationsMap.setFilters(['big', 'small']);
 A search finds a single position, and `filterByDistance` keeps the locations around it. That suits a city or a postcode, but a search for "Belgium" would only find the locations around the center of the country. With `searchByArea`, the kind of place decides:
 
 - **A country**: the locations whose `country` is that country. It can be written as a name in the page's language or in English, or as an ISO code; pass `searchByArea: { languages: ['fr', 'en', 'nl'] }` for other languages. A location whose `country` is empty or unknown is kept if it is inside the bounds of the country.
-- **Another place larger than the `maxDistance` of `filterByDistance`** (50 km without it), such as a region: the locations inside its bounds, without the ones known to be in another country.
-- **Any other place**, and a small country without any location: the locations by distance, as before.
+- **A region**: the locations inside its bounds, without the ones known to be in another country. The bounds are a rectangle, so a location of a neighboring region can be found too.
+- **A city or a postcode**: the locations by distance, as before.
+- **Any other place**: inside its bounds if it is larger than the `maxDistance` of `filterByDistance` (50 km without it), by distance if it is smaller. A country without any location follows this rule too, so a search for Monaco can find the locations of Nice.
 
-The map then shows the area of the results, also after `geolocate()`, and goes back to its initial position when the search is cleared.
+The map then shows the area of the results, also after `geolocate()`, and goes back to its initial position when the search is cleared. It follows the results when more locations are loaded or when the filters change, until the visitor moves it or selects a location.
 
-`GoogleMapsGeocoderProvider` and `NominatimProvider` support it. A custom search provider has to return the `bounds`, `country` and `isCountry` of its results, and gets its `searchByArea` property set to `true`.
+`GoogleMapsGeocoderProvider` and `NominatimProvider` support it. A custom search provider gets `{ searchByArea: true }` as the second argument of `search()` and `searchZip()`, and has to return the `bounds`, `country` and `placeType` (`country`, `region` or `city`) of its results.
 
 ## Methods
 
@@ -463,7 +464,7 @@ There are multiple events dispatched by the location map:
 - `updatingFromSearch.locationsMap` (cancelable) - when search is starting
 - `updatedFromSearch.locationsMap` after search has been done
 - `geolocated.locationsMap` (cancelable) - after geolocation has been successful.
-- `geolocationFailed.locationsMap` (cancelable) - when `geolocate()` was refused or isn't available. Cancel it to display your own message instead of the browser's alert.
+- `geolocationFailed.locationsMap` (cancelable) - when `geolocate()` was refused or isn't available. Cancel it to display your own message instead of the browser's alert. The automatic request of `geolocateOnStart` also dispatches it, with `isAutomatic: true` in its detail, but never alerts.
 - `revealLocation.locationsMap` (cancelable) - before the list scrolls to a location
 - `showPopup.locationsMap` (cancelable) - when a location is clicked and a popup should be displayed
 - `showPopupOnMap.locationsMap` (cancelable) - when a location is clicked and a popup should be displayed on the map

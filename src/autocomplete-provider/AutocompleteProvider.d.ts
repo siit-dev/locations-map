@@ -13,5 +13,6 @@ export interface AutocompleteProvider {
   setParent: (parent: LocationsMap) => this;
   setup: (settings: AutocompleteSetupSettings) => any;
   getResults?: (query?: string) => Promise<AutocompleteResult[]>;
-  start?: (query?: string) => void;
+  /** Open the suggestions of a query. With `results`, show these instead of searching for them again. */
+  start?: (query?: string, results?: AutocompleteResult[]) => void;
 }

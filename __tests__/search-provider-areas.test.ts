@@ -25,11 +25,28 @@ it('gets the area and the country from Google, without adding the language to th
   };
 
   const provider = new GoogleMapsGeocoderProvider();
-  provider.searchByArea = true;
-  const [result] = await provider.search('Belgique');
+  const [result] = await provider.search('Belgique', { searchByArea: true });
 
   expect(geocode).toHaveBeenCalledWith({ address: 'Belgique', region: 'FR' }, expect.any(Function));
-  expect(result).toMatchObject({ bounds, country: { code: 'BE', name: 'Belgique' }, isCountry: true });
+  expect(result).toMatchObject({ bounds, country: { code: 'BE', name: 'Belgique' }, placeType: 'country' });
+});
+
+it.each([
+  [['country', 'locality', 'political'], 'country'], // Singapore
+  [['administrative_area_level_1', 'political'], 'region'],
+  [['administrative_area_level_2', 'political'], 'region'],
+  [['locality', 'political'], 'city'],
+  [['postal_code'], 'city'],
+  [['colloquial_area'], undefined],
+])('knows the kind of place of the Google types %j', async (types, placeType) => {
+  const item = { formatted_address: '', types, geometry: { location: { lat: () => 1, lng: () => 2 } } };
+  (globalThis as any).google.maps.Geocoder = jest.fn(() => ({
+    geocode: (_request: any, callback: any) => callback([item], 'OK'),
+  }));
+
+  const [result] = await new GoogleMapsGeocoderProvider().search('Place', { searchByArea: true });
+
+  expect(result.placeType).toBe(placeType);
 });
 
 describe('NominatimProvider', () => {
@@ -48,10 +65,9 @@ describe('NominatimProvider', () => {
       },
     ]);
     const provider = new NominatimProvider();
-    provider.searchByArea = true;
 
-    const [result] = await provider.search('Belgique & co');
-    await provider.searchZip('75001');
+    const [result] = await provider.search('Belgique & co', { searchByArea: true });
+    await provider.searchZip('75001', { searchByArea: true });
 
     const [url, zipUrl] = fetch.mock.calls.map(([url]: [string]) => new URL(url));
     expect(url.searchParams.get('q')).toBe('Belgique & co');
@@ -60,8 +76,22 @@ describe('NominatimProvider', () => {
     expect(result).toMatchObject({
       bounds: { south: 49.49, north: 51.55, west: 2.38, east: 6.4 },
       country: { code: 'be', name: 'Belgique' },
-      isCountry: true,
+      placeType: 'country',
     });
+  });
+
+  it.each([
+    ['state', 'region'],
+    ['county', 'region'],
+    ['city', 'city'],
+    ['postcode', 'city'],
+    ['municipality', undefined],
+  ])('knows that "%s" is a %s', async (addresstype, placeType) => {
+    setResponse([{ lat: '1', lon: '2', display_name: 'Place', addresstype }]);
+
+    const [result] = await new NominatimProvider().search('Place', { searchByArea: true });
+
+    expect(result.placeType).toBe(placeType);
   });
 
   it('keeps searching for cities and postcodes by default', async () => {

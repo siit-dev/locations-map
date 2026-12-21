@@ -301,7 +301,10 @@ export class AdvancedPagination extends AdvancedPaginationProvider {
 
   goToItem(index: number): void {
     if (this.settings.mode === 'infinite') {
-      while (index >= this.#loadedCount && this.#loadedCount < (this.parent?.filteredLocations.length || 0)) {
+      let previousCount = 0;
+      // Stop when there is nothing left to load, or no list to load it in.
+      while (index >= this.#loadedCount && this.#loadedCount > previousCount) {
+        previousCount = this.#loadedCount;
         this.loadMore();
       }
       return;
@@ -485,6 +488,8 @@ export class AdvancedPagination extends AdvancedPaginationProvider {
     const start = (currentPage - 1) * s.itemsPerPage + 1;
     const end = Math.min(currentPage * s.itemsPerPage, total);
     const statusHtml = s.showStatus ? this.#buildStatusHtml(start, end, total) : '';
+    // `aria-disabled` alone would leave the button in the keyboard navigation.
+    const disabledAttributes = ` aria-disabled="true"${s.linkTag === 'button' ? ' disabled' : ''}`;
 
     let items = '';
 
@@ -492,7 +497,7 @@ export class AdvancedPagination extends AdvancedPaginationProvider {
       const disabled = currentPage === 1;
       items +=
         `<${s.itemTag} class="${s.itemClass}${disabled ? ` ${s.disabledClass}` : ''}">` +
-        `<${s.linkTag} class="${s.linkClass}"${disabled ? ` aria-disabled="true"` : ` data-page="1"`} aria-label="${s.firstPageLabel}">` +
+        `<${s.linkTag} class="${s.linkClass}"${disabled ? disabledAttributes : ` data-page="1"`} aria-label="${s.firstPageLabel}">` +
         `«</${s.linkTag}></${s.itemTag}>`;
     }
 
@@ -500,7 +505,7 @@ export class AdvancedPagination extends AdvancedPaginationProvider {
       const disabled = currentPage === 1;
       items +=
         `<${s.itemTag} class="${s.itemClass}${s.previousItemClass ? ` ${s.previousItemClass}` : ''}${disabled ? ` ${s.disabledClass}` : ''}">` +
-        `<${s.linkTag} class="${s.linkClass}"${disabled ? ` aria-disabled="true"` : ` data-page="${currentPage - 1}"`} aria-label="${s.previousPageLabel}">` +
+        `<${s.linkTag} class="${s.linkClass}"${disabled ? disabledAttributes : ` data-page="${currentPage - 1}"`} aria-label="${s.previousPageLabel}">` +
         `${s.prevText}</${s.linkTag}></${s.itemTag}>`;
     }
 
@@ -526,7 +531,7 @@ export class AdvancedPagination extends AdvancedPaginationProvider {
       const disabled = currentPage === totalPages;
       items +=
         `<${s.itemTag} class="${s.itemClass}${s.nextItemClass ? ` ${s.nextItemClass}` : ''}${disabled ? ` ${s.disabledClass}` : ''}">` +
-        `<${s.linkTag} class="${s.linkClass}"${disabled ? ` aria-disabled="true"` : ` data-page="${currentPage + 1}"`} aria-label="${s.nextPageLabel}">` +
+        `<${s.linkTag} class="${s.linkClass}"${disabled ? disabledAttributes : ` data-page="${currentPage + 1}"`} aria-label="${s.nextPageLabel}">` +
         `${s.nextText}</${s.linkTag}></${s.itemTag}>`;
     }
 
@@ -534,7 +539,7 @@ export class AdvancedPagination extends AdvancedPaginationProvider {
       const disabled = currentPage === totalPages;
       items +=
         `<${s.itemTag} class="${s.itemClass}${disabled ? ` ${s.disabledClass}` : ''}">` +
-        `<${s.linkTag} class="${s.linkClass}"${disabled ? ` aria-disabled="true"` : ` data-page="${totalPages}"`} aria-label="${s.lastPageLabel}">` +
+        `<${s.linkTag} class="${s.linkClass}"${disabled ? disabledAttributes : ` data-page="${totalPages}"`} aria-label="${s.lastPageLabel}">` +
         `»</${s.linkTag}></${s.itemTag}>`;
     }
 

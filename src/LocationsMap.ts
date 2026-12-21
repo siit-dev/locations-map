@@ -2,6 +2,7 @@ import { distance } from './utils/locations-utils';
 import { getBoundsRadius, getPositionsBounds, isInsideBounds, isSameCountry } from './utils/area-utils';
 import MapsWrapperInterface, { MapMarkerInterface } from './map-providers/MapsWrapperInterface';
 import {
+  SearchOptions,
   SearchProvider,
   SearchResult,
   LocationContainerSettings,
@@ -61,8 +62,13 @@ export default class LocationsMap {
   #locations: LocationData[] = [];
   #filteredLocations: LocationData[] = [];
   #filters: string[] = [];
-  #searchResult: SearchResult | null = null;
+  #foundPlaces: AutocompleteResult[] = [];
+
+  // Only with `searchByArea`: the place whose results are displayed, and the area that the map shows for them.
+  #searchResult: Omit<SearchResult, 'name'> | null = null;
   #isAreaSearch = false;
+  #isMapFollowingResults = false;
+  #shownArea: string | null = null;
 
   protected mapWrapper?: MapsWrapperInterface | null;
   protected searchProvider?: SearchProvider | null;
@@ -162,9 +168,6 @@ export default class LocationsMap {
     this.#longitude = longitude;
     this.searchProvider = searchProvider;
     this.displaySearch = !!displaySearch && !!this.searchProvider;
-    if (this.searchProvider && this.settings.searchByArea) {
-      this.searchProvider.searchByArea = true;
-    }
 
     this.paginationProvider = paginationProvider;
     this.paginationProvider?.setParent(this);
@@ -247,6 +250,7 @@ export default class LocationsMap {
       this.updateLocationsListContent();
     }
     this.closePopups();
+    this.showResultsArea();
     return this;
   }
 
@@ -602,26 +606,33 @@ export default class LocationsMap {
   };
 
   /**
-   * Get the filter for the locations of a country or of another place too large for a search by distance.
+   * Get the filter for the locations of a country or of a region.
    *
-   * Returns `null` when the search by distance suits the place: its radius, around the center, covers it all. That is
-   * the case of most cities and postcodes. It is also the case of a small country without any location, so that the
-   * ones just across the border are found.
+   * Returns `null` when the place is searched by distance: a city, a postcode or, if we don't know what it is, a place
+   * that the maximum distance around its center covers. It is also the case of such a small country without any
+   * location, so that the ones just across the border are found.
    */
-  protected getAreaFilter({ bounds, country, isCountry }: SearchResult): ((location: LocationData) => boolean) | null {
+  protected getAreaFilter({
+    bounds,
+    country,
+    placeType,
+  }: Omit<SearchResult, 'name'>): ((location: LocationData) => boolean) | null {
     const { searchByArea, filterByDistance } = this.settings;
-    if (!searchByArea) return null;
+    if (!searchByArea || placeType === 'city') return null;
 
     const { languages = [document.documentElement.lang || 'en', 'en'] } = searchByArea === true ? {} : searchByArea;
     const isInArea = (location: LocationData): boolean => {
-      // The bounds are a rectangle, which also contains places from the neighboring countries.
+      // The bounds are a rectangle, which also contains places from the neighboring countries and regions. The
+      // locations only tell their country.
       const hasSameCountry = country ? isSameCountry(location.country, country, languages) : null;
       if (hasSameCountry === false) return false;
-      return (!!isCountry && !!hasSameCountry) || (!!bounds && isInsideBounds(bounds, location));
+      return (placeType === 'country' && !!hasSameCountry) || (!!bounds && isInsideBounds(bounds, location));
     };
 
+    if (placeType === 'region') return bounds ? isInArea : null;
+
     const isLarge = !!bounds && getBoundsRadius(bounds) > ((filterByDistance && filterByDistance.maxDistance) || 50);
-    return isLarge || (isCountry && this.#locations.some(isInArea)) ? isInArea : null;
+    return isLarge || (placeType === 'country' && this.#locations.some(isInArea)) ? isInArea : null;
   }
 
   /**
@@ -644,6 +655,7 @@ export default class LocationsMap {
     } else {
       this.closePopups();
     }
+    this.showResultsArea();
 
     this.dispatchEvent('updatedContent', { detail: { keepPopupsOpen } });
     return this;
@@ -693,6 +705,11 @@ export default class LocationsMap {
 
     mapTarget.id = mapTarget.id || 'locations-map-target';
 
+    // Once the client moves the map, it stays where they put it, even if more results arrive.
+    ['pointerdown', 'wheel', 'keydown'].forEach(type =>
+      mapTarget.addEventListener(type, () => (this.#isMapFollowingResults = false), { capture: true, passive: true }),
+    );
+
     await this.mapWrapper.initializeMap(mapTarget.id, {
       ...this.settings,
       latitude: this.#latitude,
@@ -713,7 +730,6 @@ export default class LocationsMap {
         navigator.geolocation.getCurrentPosition(
           position => {
             if (this.dispatchEvent('geolocated', { detail: { position } })) {
-              this.#searchResult = null;
               this.hasClientAddress = true;
               this.geolocalized = true;
               this.geolocalizedByUserAction = false;
@@ -721,7 +737,13 @@ export default class LocationsMap {
               this.setMapPosition(position, true);
             }
           },
-          undefined,
+          error => {
+            // The client didn't ask for it, so there is no alert. After a search, their position isn't missed either.
+            if (!this.hasClientAddress) {
+              const { message } = error;
+              this.dispatchEvent('geolocationFailed', { detail: { message, error, isAutomatic: true } });
+            }
+          },
           this.settings.geolocationOptions,
         );
       }, 2500);
@@ -888,6 +910,7 @@ export default class LocationsMap {
       return;
     }
 
+    this.#isMapFollowingResults = false;
     this.highlightListedLocation(marker.location.id);
 
     // make sure we have the updated distance values
@@ -1023,6 +1046,7 @@ export default class LocationsMap {
    * @param location
    */
   focusOnLocation = (location: LocationData): this => {
+    this.#isMapFollowingResults = false;
     const zoom = this.settings.focusedZoom || 17;
     this.mapWrapper?.panTo(location, zoom);
     return this;
@@ -1039,6 +1063,13 @@ export default class LocationsMap {
     firstTime: boolean = false,
     panToLocation: boolean | null = null,
   ): this => {
+    // The area of the last search doesn't apply to another position.
+    this.#searchResult = null;
+    this.#isMapFollowingResults = false;
+    return this.#applyPosition(position, firstTime, panToLocation);
+  };
+
+  #applyPosition(position: Position | GeolocationPosition, firstTime: boolean, panToLocation: boolean | null): this {
     this.#latitude = position.coords.latitude;
     this.#longitude = position.coords.longitude;
 
@@ -1052,16 +1083,33 @@ export default class LocationsMap {
     this.updateContent();
     this.dispatchEvent('updatedMapPosition', { detail: { position, firstTime } });
     return this;
-  };
+  }
 
   /**
-   * Update the results for a new position and show their area on the map: the locations found and, for a search by
-   * distance, the position they are near to. Without results, show the place itself.
+   * Update the results for a new place, or for the position of the client, and show their area on the map.
    */
-  protected showResults(position: Pick<SearchResult, 'latitude' | 'longitude' | 'bounds'>): void {
+  protected showResults(place: Omit<SearchResult, 'name'>): void {
     // The selected location may not be in the new results.
     this.closePopups();
-    this.setMapPosition({ coords: position }, false, false);
+    this.#isMapFollowingResults = false;
+    this.#searchResult = place;
+    this.#applyPosition({ coords: place }, false, false);
+
+    this.#isMapFollowingResults = true;
+    this.#shownArea = null;
+    this.showResultsArea();
+  }
+
+  /**
+   * Show the area of the results on the map: the locations found and, for a search by distance, the position they are
+   * near to. Without results, show the place itself.
+   *
+   * The results also change after the search, when more locations are loaded or with the filters. The map follows them
+   * until the client moves it or selects a location.
+   */
+  protected showResultsArea(): void {
+    const position = this.#searchResult;
+    if (!position || !this.#isMapFollowingResults) return;
 
     let bounds = null;
     if (this.#isAreaSearch) {
@@ -1075,6 +1123,10 @@ export default class LocationsMap {
       bounds = getPositionsBounds([...this.#filteredLocations, position]);
     }
 
+    const area = JSON.stringify(bounds);
+    if (area === this.#shownArea) return;
+    this.#shownArea = area;
+
     if (bounds && this.mapWrapper?.fitBounds) {
       this.mapWrapper.fitBounds(bounds);
     } else {
@@ -1086,7 +1138,7 @@ export default class LocationsMap {
    * Report a failed geolocation. The message is only displayed if nothing else handles the event.
    */
   protected onGeolocationFailed = (message: string, error?: GeolocationPositionError): void => {
-    if (this.dispatchEvent('geolocationFailed', { detail: { message, error } })) {
+    if (this.dispatchEvent('geolocationFailed', { detail: { message, error, isAutomatic: false } })) {
       alert(message);
     }
   };
@@ -1100,7 +1152,6 @@ export default class LocationsMap {
         navigator.geolocation.getCurrentPosition(
           position => {
             if (this.dispatchEvent('geolocated', { detail: { position } })) {
-              this.#searchResult = null;
               this.hasClientAddress = true;
               this.geolocalizedByUserAction = true;
               this.hasSelectedSearchLocation = false;
@@ -1136,11 +1187,12 @@ export default class LocationsMap {
       return [];
     }
 
+    const options: [SearchOptions] | [] = this.settings.searchByArea ? [{ searchByArea: true }] : [];
     let searchPromise: Promise<SearchResult[]>;
     if (searchValue.match(zipcodeRegex)) {
-      searchPromise = this.searchProvider.searchZip(searchValue);
+      searchPromise = this.searchProvider.searchZip(searchValue, ...options);
     } else {
-      searchPromise = this.searchProvider.search(searchValue);
+      searchPromise = this.searchProvider.search(searchValue, ...options);
     }
 
     return await searchPromise;
@@ -1163,7 +1215,6 @@ export default class LocationsMap {
     this.hasSelectedSearchLocation = true;
 
     if (this.settings.searchByArea) {
-      this.#searchResult = result;
       this.showResults(result);
       this.dispatchEvent('updatedFromSearch', { detail: { result } });
       return this;
@@ -1209,13 +1260,18 @@ export default class LocationsMap {
 
       this.updateContent();
     } else {
+      this.#foundPlaces = [];
       const results = this.autocompleteProvider?.getResults
         ? await this.autocompleteProvider.getResults(searchValue)
         : await this.getAutocompleteResults(searchValue);
-      if (results.length) {
-        this.updateFromSearch(results[0].result);
-      } else {
-        this.autocompleteProvider?.start?.(searchValue);
+
+      // Without locations near any of the places, the list and the map show it too, instead of the previous results.
+      const place = results[0] || this.#foundPlaces[0];
+      if (place) {
+        this.updateFromSearch(place.result);
+      }
+      if (!results.length) {
+        this.autocompleteProvider?.start?.(searchValue, results);
       }
     }
   };
@@ -1237,6 +1293,7 @@ export default class LocationsMap {
 
     await this.getSearchResults(searchValue);
     let results = this.searchProvider?.getAutocompleteData() || [];
+    this.#foundPlaces = results;
 
     // Limit the results only to those that have locations in the maxDistance area.
     const { maxDistance = null } = this.settings.filterAutocompleteResults || {};
@@ -1272,6 +1329,7 @@ export default class LocationsMap {
     }
 
     this.#searchResult = null;
+    this.#isMapFollowingResults = false;
     this.hasClientAddress = false;
     this.geolocalized = false;
     this.geolocalizedByUserAction = false;

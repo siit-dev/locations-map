@@ -44,6 +44,7 @@ export type {
   LocationContainerSettings,
   MapBounds,
   SearchByAreaSettings,
+  SearchOptions,
   SearchProvider,
 } from './types/interfaces';
 

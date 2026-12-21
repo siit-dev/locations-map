@@ -129,8 +129,27 @@ it('names the page buttons and keeps the keyboard focus on them', async () => {
   next().click();
   expect(document.activeElement).toBe(next());
 
-  next().click(); // last page: the button is disabled
+  next().click(); // last page
   expect(document.activeElement?.textContent).toBe('3');
+  expect(next().hasAttribute('disabled')).toBe(true);
+  expect(next().getAttribute('aria-disabled')).toBe('true');
+});
+
+it.each([
+  ['a page size of zero', { itemsPerPage: 0 }, true],
+  ['no list yet', { itemsPerPage: 10 }, false],
+])('does not load more locations endlessly with %s', async (_name, settings, hasList) => {
+  const pagination = new AdvancedPagination({ mode: 'infinite', ...settings });
+  await createMap({ paginationProvider: pagination });
+  if (!hasList) pagination.target = null;
+  const { loadMore } = pagination;
+  let calls = 0;
+  pagination.loadMore = () => {
+    if (++calls > 100) throw new Error('Endless loop');
+    return loadMore();
+  };
+
+  expect(() => pagination.goToItem(22)).not.toThrow();
 });
 
 describe('failed geolocation', () => {
@@ -165,6 +184,26 @@ describe('failed geolocation', () => {
     expect(getCurrentPosition).toHaveBeenCalledWith(expect.anything(), expect.anything(), { timeout: 10000 });
     expect(onFailed.mock.calls[0][0].detail).toMatchObject({ error: denied, message: denied.message });
     expect(window.alert).not.toHaveBeenCalled();
+  });
+
+  it('reports the automatic request too, without an alert, unless the client has searched', async () => {
+    jest.useFakeTimers();
+    setGeolocation({ getCurrentPosition: (_success: any, failure: any) => failure(denied) });
+    const failWithAddress = async (hasClientAddress: boolean) => {
+      const creating = createMap({ geolocateOnStart: true });
+      await jest.advanceTimersByTimeAsync(0);
+      const { container, map } = await creating;
+      map.hasClientAddress = hasClientAddress;
+      const onFailed = jest.fn();
+      container.addEventListener('geolocationFailed.locationsMap', onFailed);
+      await jest.advanceTimersByTimeAsync(2500);
+      return onFailed.mock.calls.map(([event]) => event.detail);
+    };
+
+    expect(await failWithAddress(false)).toMatchObject([{ error: denied, isAutomatic: true }]);
+    expect(await failWithAddress(true)).toEqual([]);
+    expect(window.alert).not.toHaveBeenCalled();
+    jest.useRealTimers();
   });
 
   it('reports a browser without geolocation the same way', async () => {

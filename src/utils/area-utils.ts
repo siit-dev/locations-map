@@ -30,10 +30,28 @@ export const getPositionsBounds = (
   if (!located.length) return null;
 
   const latitudes = located.map(({ latitude }) => latitude);
-  const longitudes = located.map(({ longitude }) => longitude);
   const [south, north] = widen(Math.min(...latitudes), Math.max(...latitudes), minimumSpan);
-  const [west, east] = widen(Math.min(...longitudes), Math.max(...longitudes), minimumSpan);
+  const [west, east] = widen(...getLongitudeRange(located), minimumSpan).map(wrapLongitude);
   return { north, south, east, west };
+};
+
+/**
+ * The shortest range which contains all the longitudes: everything but the widest gap between two of them. Across the
+ * 180° meridian, its end is greater than 180.
+ */
+const getLongitudeRange = (positions: Pick<LocationData, 'longitude'>[]): [number, number] => {
+  const longitudes = positions.map(({ longitude }) => longitude).sort((a, b) => a - b);
+  let range: [number, number] = [longitudes[0], longitudes[longitudes.length - 1]];
+  longitudes.slice(1).forEach((west, i) => {
+    const east = longitudes[i] + 360;
+    if (east - west < range[1] - range[0]) range = [west, east];
+  });
+  return range;
+};
+
+const wrapLongitude = (longitude: number): number => {
+  if (longitude > 180) return longitude - 360;
+  return longitude < -180 ? longitude + 360 : longitude;
 };
 
 const widen = (minimum: number, maximum: number, span: number): [number, number] => {

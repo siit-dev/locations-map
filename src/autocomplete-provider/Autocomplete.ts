@@ -38,6 +38,7 @@ export default class Autocomplete implements AutocompleteProvider {
   autocomplete?: any = null;
   protected settings: Partial<AutoCompleteConfig>;
   protected resultLoader?: AutocompleteSetupSettings['getResults'];
+  protected knownResults?: AutocompleteResult[];
 
   constructor(settings: Partial<AutoCompleteConfig> = {}) {
     this.settings = {
@@ -63,6 +64,7 @@ export default class Autocomplete implements AutocompleteProvider {
     this.autocomplete = new autoComplete({
       data: {
         src: async (query?: string) => {
+          if (this.knownResults) return this.knownResults;
           try {
             return (await this.resultLoader?.(query)) || [];
           } catch (_error) {
@@ -76,6 +78,11 @@ export default class Autocomplete implements AutocompleteProvider {
       ...this.settings,
     });
 
+    // autoComplete.js keeps its selection when the suggestions close or change. Enter or Tab would then apply a
+    // suggestion which isn't selected anymore, or not even visible.
+    this.input.addEventListener('close', () => (this.autocomplete.cursor = -1));
+    this.input.addEventListener('results', () => input?.setAttribute('aria-activedescendant', ''));
+
     this.input.addEventListener('selection', event => {
       onSelect(event.detail.selection.value.result);
     });
@@ -88,7 +95,10 @@ export default class Autocomplete implements AutocompleteProvider {
     return (await this.resultLoader?.(normalizedQuery)) || [];
   };
 
-  start = (query?: string): void => {
+  start = (query?: string, results?: AutocompleteResult[]): void => {
+    // autoComplete.js asks for the results at once, before this method returns.
+    this.knownResults = results;
     this.autocomplete?.start?.(query);
+    this.knownResults = undefined;
   };
 }

@@ -80,14 +80,14 @@ export interface SearchByAreaSettings {
   languages?: string[];
 }
 
-export interface SearchProvider {
-  /**
-   * Set by the `LocationsMap` when it has the `searchByArea` setting. The provider should then find any place, countries
-   * included, and return its `bounds` and its country.
-   */
+export interface SearchOptions {
+  /** Find any place, countries included, and return its `bounds`, its `country` and its `placeType`. */
   searchByArea?: boolean;
-  search: (searchFor: string) => Promise<SearchResult[]>;
-  searchZip: (searchFor: string) => Promise<SearchResult[]>;
+}
+
+export interface SearchProvider {
+  search: (searchFor: string, options?: SearchOptions) => Promise<SearchResult[]>;
+  searchZip: (searchFor: string, options?: SearchOptions) => Promise<SearchResult[]>;
   getAutocompleteData: () => AutocompleteResult[];
 }
 
@@ -104,8 +104,11 @@ export interface SearchResult {
     code: string;
     name?: string;
   };
-  /** Whether the place is itself a country. */
-  isCountry?: boolean;
+  /**
+   * What the place is, if the provider knows it. A postcode and a district count as a `city`. Without it, the size of
+   * the `bounds` decides whether to search by area.
+   */
+  placeType?: 'country' | 'region' | 'city';
 }
 
 export interface MapBounds {
