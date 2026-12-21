@@ -12,7 +12,7 @@ import markerShadow from 'leaflet/dist/images/marker-shadow.png';
 /// <reference types="leaflet" />
 
 import L, { DivIcon, Icon, IconOptions } from 'leaflet';
-import { GoogleIcon } from '../..';
+import { GoogleIcon, MapBounds } from '../..';
 
 delete (L.Icon.Default.prototype as any)._getIconUrl;
 L.Icon.Default.mergeOptions({
@@ -377,6 +377,17 @@ export default class LeafletMapsWrapper implements MapsWrapperInterface {
   zoomToContent(): this {
     const group = L.featureGroup(this.mapMarkers);
     this.map?.fitBounds(group.getBounds().pad(0.5));
+    return this;
+  }
+
+  fitBounds({ north, south, east, west }: MapBounds): this {
+    this.map?.fitBounds(
+      [
+        [south, west],
+        [north, west <= east ? east : east + 360],
+      ],
+      { padding: [30, 30] },
+    );
     return this;
   }
 }

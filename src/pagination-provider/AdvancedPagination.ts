@@ -22,6 +22,20 @@ export interface AdvancedPaginationSettings {
   nextText?: string;
   /** Whether to show first/last page buttons (« / »). @default false */
   showFirstLast?: boolean;
+  /** Extra CSS class(es) for the page item of the previous button. @default '' */
+  previousItemClass?: string;
+  /** Extra CSS class(es) for the page item of the next button. @default '' */
+  nextItemClass?: string;
+  /** Accessible name of the first page button. @default 'First page' */
+  firstPageLabel?: string;
+  /** Accessible name of the previous button. @default 'Previous page' */
+  previousPageLabel?: string;
+  /** Accessible name of a page button. `[page]` is replaced with its number. @default 'Page [page]' */
+  pageLabel?: string;
+  /** Accessible name of the next button. @default 'Next page' */
+  nextPageLabel?: string;
+  /** Accessible name of the last page button. @default 'Last page' */
+  lastPageLabel?: string;
   /** Scroll the list container to its top on page change. @default false */
   scrollToTopOnPageChange?: boolean;
   /** Extra CSS classes appended to the wrapper in numbered mode. @default '' */
@@ -107,6 +121,13 @@ export const advancedPaginationDefaultSettings: Required<AdvancedPaginationSetti
   prevText: '‹',
   nextText: '›',
   showFirstLast: false,
+  previousItemClass: '',
+  nextItemClass: '',
+  firstPageLabel: 'First page',
+  previousPageLabel: 'Previous page',
+  pageLabel: 'Page [page]',
+  nextPageLabel: 'Next page',
+  lastPageLabel: 'Last page',
   scrollToTopOnPageChange: false,
   wrapperExtraClassesNumbered: '',
   infiniteMode: 'button',
@@ -233,7 +254,15 @@ export class AdvancedPagination extends AdvancedPaginationProvider {
    * Does **not** clear the render cache — web component state is preserved.
    */
   goToPage = (page: number): this => {
-    if (!this.parent || !this.target) return this;
+    this.#showPage(page);
+    if (this.settings.scrollToTopOnPageChange) {
+      this.target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+    return this;
+  };
+
+  #showPage(page: number): void {
+    if (!this.parent || !this.target) return;
 
     const locations = this.parent.filteredLocations;
     const totalPages = this.#getTotalPages(locations.length);
@@ -258,7 +287,9 @@ export class AdvancedPagination extends AdvancedPaginationProvider {
       temp.innerHTML = newControlsHtml;
       const newControls = temp.firstElementChild as HTMLElement;
       if (oldControls) {
+        const focused = oldControls.contains(document.activeElement) ? document.activeElement : null;
         oldControls.replaceWith(newControls);
+        if (focused) this.#restoreFocus(newControls, focused);
       } else {
         this.target.appendChild(newControls);
       }
@@ -266,13 +297,27 @@ export class AdvancedPagination extends AdvancedPaginationProvider {
       oldControls.remove();
     }
 
-    if (this.settings.scrollToTopOnPageChange) {
-      this.target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    // The cards are cached with their classes, so the selected card can have changed.
+    this.parent.highlightListedLocation();
+    this.#dispatchPaginationEvent('advancedPagination:pageChange', { currentPage: this.#currentPage, totalPages });
+  }
+
+  goToItem(index: number): void {
+    if (this.settings.mode === 'infinite') {
+      let previousCount = 0;
+      // Stop when there is nothing left to load, or no list to load it in.
+      while (index >= this.#loadedCount && this.#loadedCount > previousCount) {
+        previousCount = this.#loadedCount;
+        this.loadMore();
+      }
+      return;
     }
 
-    this.#dispatchPaginationEvent('advancedPagination:pageChange', { currentPage: this.#currentPage, totalPages });
-    return this;
-  };
+    const page = Math.floor(index / this.settings.itemsPerPage) + 1;
+    if (page !== this.#currentPage) {
+      this.#showPage(page);
+    }
+  }
 
   /**
    * Load the next batch of items (infinite mode).
@@ -446,6 +491,8 @@ export class AdvancedPagination extends AdvancedPaginationProvider {
     const start = (currentPage - 1) * s.itemsPerPage + 1;
     const end = Math.min(currentPage * s.itemsPerPage, total);
     const statusHtml = s.showStatus ? this.#buildStatusHtml(start, end, total) : '';
+    // `aria-disabled` alone would leave the button in the keyboard navigation.
+    const disabledAttributes = ` aria-disabled="true"${s.linkTag === 'button' ? ' disabled' : ''}`;
 
     let items = '';
 
@@ -453,15 +500,15 @@ export class AdvancedPagination extends AdvancedPaginationProvider {
       const disabled = currentPage === 1;
       items +=
         `<${s.itemTag} class="${s.itemClass}${disabled ? ` ${s.disabledClass}` : ''}">` +
-        `<${s.linkTag} class="${s.linkClass}"${disabled ? ` aria-disabled="true"` : ` data-page="1"`} aria-label="First page">` +
+        `<${s.linkTag} class="${s.linkClass}"${disabled ? disabledAttributes : ` data-page="1"`} aria-label="${s.firstPageLabel}">` +
         `«</${s.linkTag}></${s.itemTag}>`;
     }
 
     if (s.showPrevNext) {
       const disabled = currentPage === 1;
       items +=
-        `<${s.itemTag} class="${s.itemClass}${disabled ? ` ${s.disabledClass}` : ''}">` +
-        `<${s.linkTag} class="${s.linkClass}"${disabled ? ` aria-disabled="true"` : ` data-page="${currentPage - 1}"`} aria-label="Previous page">` +
+        `<${s.itemTag} class="${s.itemClass}${s.previousItemClass ? ` ${s.previousItemClass}` : ''}${disabled ? ` ${s.disabledClass}` : ''}">` +
+        `<${s.linkTag} class="${s.linkClass}"${disabled ? disabledAttributes : ` data-page="${currentPage - 1}"`} aria-label="${s.previousPageLabel}">` +
         `${s.prevText}</${s.linkTag}></${s.itemTag}>`;
     }
 
@@ -478,7 +525,7 @@ export class AdvancedPagination extends AdvancedPaginationProvider {
       } else {
         items +=
           `<${s.itemTag} class="${s.itemClass}">` +
-          `<${s.linkTag} class="${s.linkClass}" data-page="${page}" aria-label="Page ${page}">${page}</${s.linkTag}>` +
+          `<${s.linkTag} class="${s.linkClass}" data-page="${page}" aria-label="${s.pageLabel.replace('[page]', page.toString())}">${page}</${s.linkTag}>` +
           `</${s.itemTag}>`;
       }
     }
@@ -486,8 +533,8 @@ export class AdvancedPagination extends AdvancedPaginationProvider {
     if (s.showPrevNext) {
       const disabled = currentPage === totalPages;
       items +=
-        `<${s.itemTag} class="${s.itemClass}${disabled ? ` ${s.disabledClass}` : ''}">` +
-        `<${s.linkTag} class="${s.linkClass}"${disabled ? ` aria-disabled="true"` : ` data-page="${currentPage + 1}"`} aria-label="Next page">` +
+        `<${s.itemTag} class="${s.itemClass}${s.nextItemClass ? ` ${s.nextItemClass}` : ''}${disabled ? ` ${s.disabledClass}` : ''}">` +
+        `<${s.linkTag} class="${s.linkClass}"${disabled ? disabledAttributes : ` data-page="${currentPage + 1}"`} aria-label="${s.nextPageLabel}">` +
         `${s.nextText}</${s.linkTag}></${s.itemTag}>`;
     }
 
@@ -495,7 +542,7 @@ export class AdvancedPagination extends AdvancedPaginationProvider {
       const disabled = currentPage === totalPages;
       items +=
         `<${s.itemTag} class="${s.itemClass}${disabled ? ` ${s.disabledClass}` : ''}">` +
-        `<${s.linkTag} class="${s.linkClass}"${disabled ? ` aria-disabled="true"` : ` data-page="${totalPages}"`} aria-label="Last page">` +
+        `<${s.linkTag} class="${s.linkClass}"${disabled ? disabledAttributes : ` data-page="${totalPages}"`} aria-label="${s.lastPageLabel}">` +
         `»</${s.linkTag}></${s.itemTag}>`;
     }
 
@@ -603,6 +650,20 @@ export class AdvancedPagination extends AdvancedPaginationProvider {
   }
 
   // ── Helpers ───────────────────────────────────────────────────────────────
+
+  /**
+   * Keep the keyboard focus in the controls when they are replaced: on the same button or, if it can't be used
+   * anymore, on the current page.
+   */
+  #restoreFocus(controls: HTMLElement, focused: Element): void {
+    const label = focused.getAttribute('aria-label');
+    const button = [...controls.querySelectorAll<HTMLElement>('[data-page]')].find(
+      item => item.getAttribute('aria-label') === label,
+    );
+    const currentPage = controls.querySelector<HTMLElement>('[aria-current="page"] > *');
+    if (!button && currentPage) currentPage.tabIndex = -1;
+    (button || currentPage)?.focus({ preventScroll: true });
+  }
 
   #getTotalPages(total: number): number {
     return Math.max(1, Math.ceil(total / this.settings.itemsPerPage));

@@ -43,6 +43,8 @@ export interface LocationContainerSettings {
   icon?: Icon | null;
   clusterSettings?: MarkerClustererOptions;
   geolocateOnStart?: boolean;
+  /** The options for the browser's geolocation, for example a timeout. */
+  geolocationOptions?: PositionOptions;
   scrollToGeolocation?: boolean;
   focusOnClick?: boolean;
   focusOnHover?: boolean;
@@ -58,6 +60,13 @@ export interface LocationContainerSettings {
         executeOnInitialGeolocation?: boolean;
       }
     | false;
+  /**
+   * Search countries and other large places as an area: keep the locations of that country or inside that place,
+   * instead of the ones around its center. The map then shows the area of the results.
+   */
+  searchByArea?: boolean | SearchByAreaSettings;
+  /** When clicking on a marker, show the location in the list too, even if it is on another page. */
+  revealOnMarkerClick?: boolean;
   filterAutocompleteResults?:
     | {
         maxDistance: number;
@@ -66,10 +75,21 @@ export interface LocationContainerSettings {
   [key: string]: any;
 }
 
+export interface SearchByAreaSettings {
+  /** The languages in which the `country` of the locations may be written. @default the page's language and English */
+  languages?: string[];
+}
+
+export interface SearchOptions {
+  /** Find any place, countries included, and return its `bounds`, its `country` and its `placeType`. */
+  searchByArea?: boolean;
+}
+
 export interface SearchProvider {
-  search: (searchFor: string) => Promise<SearchResult[]>;
-  searchZip: (searchFor: string) => Promise<SearchResult[]>;
-  getAutocompleteData: () => AutocompleteResult[];
+  search: (searchFor: string, options?: SearchOptions) => Promise<SearchResult[]>;
+  searchZip: (searchFor: string, options?: SearchOptions) => Promise<SearchResult[]>;
+  /** Format this request's results. Without an argument, use the latest response. */
+  getAutocompleteData: (results?: SearchResult[]) => AutocompleteResult[];
 }
 
 export interface SearchResult {
@@ -77,6 +97,26 @@ export interface SearchResult {
   longitude: number;
   name: string;
   originalInfo?: object;
+  /** The area covered by the place, if the provider knows it. */
+  bounds?: MapBounds;
+  /** The country of the place, if the provider knows it. */
+  country?: {
+    /** ISO 3166-1 alpha-2 code */
+    code: string;
+    name?: string;
+  };
+  /**
+   * What the place is, if the provider knows it. A postcode and a district count as a `city`. Without it, the size of
+   * the `bounds` decides whether to search by area.
+   */
+  placeType?: 'country' | 'region' | 'city';
+}
+
+export interface MapBounds {
+  north: number;
+  south: number;
+  east: number;
+  west: number;
 }
 
 export interface AutocompleteResult {

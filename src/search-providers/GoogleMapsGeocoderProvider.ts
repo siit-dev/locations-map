@@ -1,9 +1,24 @@
-import { AutocompleteResult, SearchProvider, SearchResult } from '../types/interfaces';
+import { AutocompleteResult, SearchOptions, SearchProvider, SearchResult } from '../types/interfaces';
 /// <reference types="google.maps" />
 
 interface GoogleMapsGeocoderProviderOptions {
   region?: string | null;
 }
+
+const getCountry = ({ address_components }: google.maps.GeocoderResult): SearchResult['country'] => {
+  const country = address_components?.find(component => component.types.includes('country'));
+  return country && { code: country.short_name, name: country.long_name };
+};
+
+// Google also has lower administrative levels, but they are towns in some countries and areas in others.
+const placeTypes: [NonNullable<SearchResult['placeType']>, string[]][] = [
+  ['country', ['country']],
+  ['city', ['locality', 'postal_town', 'postal_code', 'sublocality', 'neighborhood']],
+  ['region', ['administrative_area_level_1', 'administrative_area_level_2']],
+];
+
+const getPlaceType = ({ types }: google.maps.GeocoderResult): SearchResult['placeType'] =>
+  placeTypes.find(([, googleTypes]) => googleTypes.some(type => types?.includes(type)))?.[0];
 
 export default class GoogleMapsGeocoderProvider implements SearchProvider {
   results: SearchResult[] = [];
@@ -13,12 +28,13 @@ export default class GoogleMapsGeocoderProvider implements SearchProvider {
     this.region = options.region || this.region;
   }
 
-  _search = (term: string): Promise<SearchResult[]> => {
+  _search = (term: string, { searchByArea }: SearchOptions = {}): Promise<SearchResult[]> => {
     return new Promise((resolve, reject) => {
       const geocoder = new google.maps.Geocoder();
       geocoder.geocode(
         {
-          address: `${term}, ` + document.documentElement.lang,
+          // Google can read the language as a country ("Belgique, fr"). The language of the results doesn't need it.
+          address: searchByArea ? term : `${term}, ${document.documentElement.lang}`,
           region: this.region ? this.region : undefined,
         },
         (results, status) => {
@@ -31,6 +47,9 @@ export default class GoogleMapsGeocoderProvider implements SearchProvider {
                   longitude: parseFloat(location.lng().toString()),
                   name: item.formatted_address,
                   originalInfo: item,
+                  bounds: (item.geometry.bounds || item.geometry.viewport)?.toJSON(),
+                  country: getCountry(item),
+                  placeType: getPlaceType(item),
                 };
               }) || [];
             resolve(this.results);
@@ -46,16 +65,16 @@ export default class GoogleMapsGeocoderProvider implements SearchProvider {
     });
   };
 
-  search = async (searchFor: string): Promise<SearchResult[]> => {
-    return this._search(searchFor);
+  search = async (searchFor: string, options?: SearchOptions): Promise<SearchResult[]> => {
+    return this._search(searchFor, options);
   };
 
-  searchZip = (searchFor: string): Promise<SearchResult[]> => {
-    return this._search(searchFor);
+  searchZip = (searchFor: string, options?: SearchOptions): Promise<SearchResult[]> => {
+    return this._search(searchFor, options);
   };
 
-  getAutocompleteData = (): AutocompleteResult[] => {
-    return this.results.map(result => {
+  getAutocompleteData = (results = this.results): AutocompleteResult[] => {
+    return results.map(result => {
       return {
         title: result.name,
         result,
