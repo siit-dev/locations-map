@@ -403,6 +403,8 @@ You can setup autocomplete for the search input field by using the `autocomplete
 
 The library contains a default `Autocomplete` class, using [`@tarekraafat/autocomplete.js`](https://tarekraafat.github.io/autoComplete.js/), but you can create your own autocomplete provider by implementing the `AutocompleteProvider` typescript interface.
 
+When a search finds no location, the optional `start(query, results)` of the provider can say so, and the optional `closeNoResults()` removes that message if some are loaded later.
+
 ```javascript
 new LocationsMap(container, {
   //...
@@ -463,7 +465,7 @@ There are multiple events dispatched by the location map:
 - `search.locationsMap` (cancelable) - when the search form is submitted, before starting the search
 - `updatingFromSearch.locationsMap` (cancelable) - when search is starting
 - `updatedFromSearch.locationsMap` after search has been done
-- `geolocated.locationsMap` (cancelable) - after geolocation has been successful.
+- `geolocated.locationsMap` (cancelable) - after geolocation has been successful, unless the visitor has searched for a place in the meantime
 - `geolocationFailed.locationsMap` (cancelable) - when `geolocate()` was refused or isn't available. Cancel it to display your own message instead of the browser's alert. The automatic request of `geolocateOnStart` also dispatches it, with `isAutomatic: true` in its detail, but never alerts.
 - `revealLocation.locationsMap` (cancelable) - before the list scrolls to a location
 - `showPopup.locationsMap` (cancelable) - when a location is clicked and a popup should be displayed

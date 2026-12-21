@@ -62,7 +62,14 @@ export default class LocationsMap {
   #locations: LocationData[] = [];
   #filteredLocations: LocationData[] = [];
   #filters: string[] = [];
-  #foundPlaces: AutocompleteResult[] = [];
+
+  // The places found for each list of suggestions, including the ones without any location nearby.
+  #foundPlaces = new WeakMap<AutocompleteResult[], AutocompleteResult[]>();
+
+  // The answers of the geocoder and of the browser can arrive in another order than the requests.
+  #searchCount = 0;
+  #pendingSearch: number | null = null;
+  #isNothingFound = false;
 
   // Only with `searchByArea`: the place whose results are displayed, and the area that the map shows for them.
   #searchResult: Omit<SearchResult, 'name'> | null = null;
@@ -597,6 +604,12 @@ export default class LocationsMap {
       return !!this.#filteredLocations.find(location => marker.location?.id == location.id);
     });
 
+    // More locations or other filters can bring results to a search that had none.
+    if (this.#isNothingFound && this.#hasSearchResults()) {
+      this.#isNothingFound = false;
+      this.autocompleteProvider?.closeNoResults?.();
+    }
+
     this.dispatchEvent('appliedFilters', {
       detail: {
         filters,
@@ -604,6 +617,17 @@ export default class LocationsMap {
     });
     return this;
   };
+
+  /**
+   * Whether the list shows locations found by the search. Without a maximum distance, it always shows all of them.
+   */
+  #hasSearchResults(): boolean {
+    return (
+      this.hasSelectedSearchLocation &&
+      (this.#isAreaSearch || !!this.settings.filterByDistance) &&
+      this.#filteredLocations.length > 0
+    );
+  }
 
   /**
    * Get the filter for the locations of a country or of a region.
@@ -729,6 +753,8 @@ export default class LocationsMap {
       setTimeout(() => {
         navigator.geolocation.getCurrentPosition(
           position => {
+            // The client can search, or ask for their position, before the browser answers.
+            if (this.hasClientAddress) return;
             if (this.dispatchEvent('geolocated', { detail: { position } })) {
               this.hasClientAddress = true;
               this.geolocalized = true;
@@ -738,11 +764,10 @@ export default class LocationsMap {
             }
           },
           error => {
-            // The client didn't ask for it, so there is no alert. After a search, their position isn't missed either.
-            if (!this.hasClientAddress) {
-              const { message } = error;
-              this.dispatchEvent('geolocationFailed', { detail: { message, error, isAutomatic: true } });
-            }
+            if (this.hasClientAddress) return;
+            // The client didn't ask for it, so there is no alert.
+            const { message } = error;
+            this.dispatchEvent('geolocationFailed', { detail: { message, error, isAutomatic: true } });
           },
           this.settings.geolocationOptions,
         );
@@ -810,6 +835,8 @@ export default class LocationsMap {
         getResults: this.getAutocompleteResults,
         input: this.searchInput,
         onSelect: (selected: SearchResult) => {
+          this.#searchCount++;
+          this.#pendingSearch = null;
           this.updateFromSearch(selected);
         },
       });
@@ -1153,17 +1180,22 @@ export default class LocationsMap {
    * trigger geolocation
    */
   geolocate = (): Promise<GeolocationPosition> => {
+    const searchCount = this.#searchCount;
     return new Promise((resolve, reject) => {
       if (navigator.geolocation) {
         navigator.geolocation.getCurrentPosition(
           position => {
-            if (this.dispatchEvent('geolocated', { detail: { position } })) {
+            // The client can search for a place before the browser answers.
+            const isLastRequest = searchCount === this.#searchCount;
+            if (isLastRequest && this.dispatchEvent('geolocated', { detail: { position } })) {
+              this.#pendingSearch = null;
               this.hasClientAddress = true;
               this.geolocalizedByUserAction = true;
               this.hasSelectedSearchLocation = false;
               if (this.settings.searchByArea) {
                 this.showResults(position.coords);
               } else {
+                this.closePopups();
                 this.setMapPosition(position);
               }
             }
@@ -1226,6 +1258,8 @@ export default class LocationsMap {
       return this;
     }
 
+    // The selected location may not be in the new results.
+    this.closePopups();
     this.setMapPosition({
       coords: result,
     });
@@ -1248,6 +1282,8 @@ export default class LocationsMap {
    */
   doSearch = async () => {
     const searchValue = this.searchInput ? this.searchInput.value : '';
+    this.#pendingSearch = null;
+    this.#isNothingFound = false;
 
     if (!searchValue.trim().length && this.settings.searchByArea) {
       this.clearUserAddress();
@@ -1266,17 +1302,22 @@ export default class LocationsMap {
 
       this.updateContent();
     } else {
-      this.#foundPlaces = [];
+      const search = ++this.#searchCount;
+      this.#pendingSearch = search;
       const results = this.autocompleteProvider?.getResults
         ? await this.autocompleteProvider.getResults(searchValue)
         : await this.getAutocompleteResults(searchValue);
+      if (this.#pendingSearch !== search) return;
+      this.#pendingSearch = null;
 
       // Without locations near any of the places, the list and the map show it too, instead of the previous results.
-      const place = results[0] || this.#foundPlaces[0];
+      const place = results[0] || this.#foundPlaces.get(results)?.[0];
       if (place) {
         this.updateFromSearch(place.result);
       }
-      if (!results.length) {
+      // The suggestions can have a smaller maximum distance than the list, which then has results.
+      if (!results.length && !(place && this.#hasSearchResults())) {
+        this.#isNothingFound = !!place;
         this.autocompleteProvider?.start?.(searchValue, results);
       }
     }
@@ -1298,8 +1339,8 @@ export default class LocationsMap {
     if (!this.searchInput) return [];
 
     await this.getSearchResults(searchValue);
-    let results = this.searchProvider?.getAutocompleteData() || [];
-    this.#foundPlaces = results;
+    const places = this.searchProvider?.getAutocompleteData() || [];
+    let results = places;
 
     // Limit the results only to those that have locations in the maxDistance area.
     const { maxDistance = null } = this.settings.filterAutocompleteResults || {};
@@ -1323,7 +1364,9 @@ export default class LocationsMap {
     });
 
     // Convert back to an array.
-    return Object.values(uniqueResults);
+    const suggestions = Object.values(uniqueResults);
+    this.#foundPlaces.set(suggestions, places);
+    return suggestions;
   };
 
   clearUserAddress = (): this => {
@@ -1334,6 +1377,8 @@ export default class LocationsMap {
       this.mapWrapper?.panTo({ latitude, longitude }, this.#zoom);
     }
 
+    this.#pendingSearch = null;
+    this.#isNothingFound = false;
     this.#searchResult = null;
     this.#isMapFollowingResults = false;
     this.hasClientAddress = false;

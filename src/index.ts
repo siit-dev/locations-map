@@ -136,6 +136,8 @@ declare global {
       /** Not set when the browser has no geolocation at all. */
       error?: GeolocationPositionError;
       message: string;
+      /** Whether it is the request of `geolocateOnStart`, and not of the client. */
+      isAutomatic: boolean;
     }>;
     'revealLocation.locationsMap': CustomEvent<{
       locationsMap: LocationsMap;

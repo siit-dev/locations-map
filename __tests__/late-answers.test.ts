@@ -1,0 +1,267 @@
+jest.mock('../src/map-providers/Leaflet/leaflet.vendor.css', () => ({}));
+jest.mock('leaflet/dist/images/marker-icon.png', () => 'marker-icon');
+jest.mock('leaflet/dist/images/marker-icon-2x.png', () => 'marker-icon-2x');
+jest.mock('leaflet/dist/images/marker-shadow.png', () => 'marker-shadow');
+
+import { Autocomplete, LocationsMap } from '../src';
+
+// The geocoder and the browser answer when the test says so, in any order.
+const flushPromises = () => new Promise<void>(resolve => setTimeout(resolve, 0));
+
+const LILLE = { name: 'Lille', latitude: 50.63, longitude: 3.06 };
+const TOKYO = { name: 'Tokyo', latitude: 35.68, longitude: 139.69 };
+const ARRAS = { name: 'Arras', latitude: 50.29, longitude: 2.78 }; // 43 km away from Lille
+const BELGIUM = {
+  name: 'Belgique',
+  latitude: 50.64,
+  longitude: 4.67,
+  bounds: { south: 49.5, north: 51.55, west: 2.39, east: 6.41 },
+  country: { code: 'BE', name: 'Belgique' },
+  placeType: 'country',
+};
+const PLACES = [LILLE, TOKYO, ARRAS, BELGIUM];
+const LOCATIONS = [
+  { ...LILLE, id: 'lille', country: 'France' },
+  { id: 'gand', name: 'Gand', latitude: 51.05, longitude: 3.72, country: 'Belgique' },
+];
+const NICE = { coords: { latitude: 43.7, longitude: 7.27 } };
+
+const createMap = async (settings: Record<string, any> = {}) => {
+  document.documentElement.lang = 'fr';
+  document.body.innerHTML = `
+    <locations-map-container>
+      <form data-location-search><input type="search" /></form>
+      <locations-map-list></locations-map-list>
+      <locations-map-target></locations-map-target>
+      <template class="template-location">{{ name }}</template>
+      <template class="template-popup-location">{{ name }}</template>
+    </locations-map-container>
+  `;
+  const container = document.querySelector<HTMLElement>('locations-map-container')!;
+  const input = container.querySelector('input')!;
+  const mapProvider = Object.fromEntries(
+    [
+      'setParent addMapMarkers addMarkerHoverCallback addMarkerClickCallback filterMarkers highlightMapMarker',
+      'unhighlightMarkers panTo setZoom zoomToContent fitBounds displayMarkerTooltip closeMarkerTooltip initializeMap',
+    ]
+      .join(' ')
+      .split(' ')
+      .map(name => [name, jest.fn()]),
+  ) as any;
+
+  const answers: Record<string, () => Promise<void>> = {};
+  let results: any[] = [];
+  const search = (query: string) =>
+    new Promise<any[]>(resolve => {
+      answers[query] = () => {
+        results = PLACES.filter(({ name }) => name === query);
+        resolve(results);
+        return flushPromises();
+      };
+    });
+  const map = new LocationsMap(container, {
+    displaySearch: true,
+    geolocateOnStart: false,
+    latitude: 0,
+    longitude: 0,
+    locations: LOCATIONS,
+    mapProvider,
+    searchProvider: {
+      search,
+      searchZip: search,
+      getAutocompleteData: () => results.map(result => ({ title: result.name, result })),
+    },
+    autocompleteProvider: new Autocomplete({ resultsList: { noResults: true } }),
+    filterByDistance: { maxDistance: 60 },
+    filterAutocompleteResults: { maxDistance: 60 },
+    ...settings,
+  });
+  await flushPromises();
+  return {
+    answers,
+    container,
+    map,
+    mapProvider,
+    ids: () => map.filteredLocations.map(({ id }) => id),
+    /** The list of the suggestions, which also says that nothing was found. */
+    isMessageOpen: () => !container.querySelector<HTMLElement>('[role="listbox"]')!.hidden,
+    submit: (query: string) => {
+      input.value = query;
+      return map.doSearch();
+    },
+  };
+};
+
+/** Let the browser give the position of the client when the test says so. */
+const mockPosition = () => {
+  let answer: (position: any) => void = () => undefined;
+  const getCurrentPosition = (success: any) => (answer = success);
+  Object.defineProperty(navigator, 'geolocation', { configurable: true, value: { getCurrentPosition } });
+  return () => answer(NICE);
+};
+
+afterEach(() => {
+  Reflect.deleteProperty(navigator, 'geolocation');
+});
+
+it('ignores the automatic position after a search', async () => {
+  jest.useFakeTimers();
+  const givePosition = mockPosition();
+  const creating = createMap({ geolocateOnStart: true, searchByArea: true });
+  await jest.advanceTimersByTimeAsync(0);
+  const { answers, container, map, mapProvider, ids, submit } = await creating;
+  await jest.advanceTimersByTimeAsync(2500);
+  jest.useRealTimers();
+  submit('Belgique');
+  await answers['Belgique']();
+  expect(ids()).toEqual(['gand']);
+  mapProvider.fitBounds.mockClear();
+  const onGeolocated = jest.fn();
+  container.addEventListener('geolocated.locationsMap', onGeolocated);
+
+  givePosition();
+
+  expect(ids()).toEqual(['gand']);
+  expect(map.geolocalized).toBe(false);
+  expect(mapProvider.fitBounds).not.toHaveBeenCalled();
+  expect(mapProvider.panTo).not.toHaveBeenCalled();
+  expect(onGeolocated).not.toHaveBeenCalled();
+});
+
+it('ignores an older search which is slower than the last one', async () => {
+  const { answers, mapProvider, ids, isMessageOpen, submit } = await createMap();
+  submit('Tokyo');
+  submit('Lille');
+  await answers['Lille']();
+  expect(ids()).toEqual(['lille']);
+  mapProvider.panTo.mockClear();
+
+  await answers['Tokyo']();
+
+  expect(ids()).toEqual(['lille']);
+  expect(mapProvider.panTo).not.toHaveBeenCalled();
+  expect(isMessageOpen()).toBe(false);
+});
+
+it('does not use the places of another search', async () => {
+  // This provider has more to do after the geocoder has answered.
+  const autocompleteProvider = new Autocomplete();
+  const { getResults } = autocompleteProvider;
+  let finish: () => void = () => undefined;
+  autocompleteProvider.getResults = async query => {
+    const results = await getResults(query);
+    await new Promise<void>(resolve => (finish = resolve));
+    return results;
+  };
+  const { answers, map, mapProvider, submit } = await createMap({ autocompleteProvider });
+  submit('Nowhere');
+  await answers['Nowhere']();
+  const typing = (map as any).getAutocompleteResults('Tokyo');
+  await answers['Tokyo']();
+  await typing;
+
+  finish();
+  await flushPromises();
+
+  expect(mapProvider.panTo).not.toHaveBeenCalled();
+  expect(map.hasClientAddress).toBe(false);
+});
+
+it('ignores a search which was reset or replaced by a suggestion', async () => {
+  const { answers, container, map, ids, submit } = await createMap();
+  submit('Tokyo');
+  container.querySelector('form')!.reset();
+  await answers['Tokyo']();
+  expect(ids()).toHaveLength(2);
+  expect(map.hasClientAddress).toBe(false);
+
+  submit('Tokyo');
+  const selection = { value: { result: LILLE } };
+  container.querySelector('input')!.dispatchEvent(new CustomEvent('selection', { detail: { selection } }));
+  await answers['Tokyo']();
+  expect(ids()).toEqual(['lille']);
+});
+
+it('applies the last of a search and of the position asked by the client', async () => {
+  const givePosition = mockPosition();
+  const { answers, map, ids, submit } = await createMap();
+
+  map.geolocate();
+  submit('Lille');
+  await answers['Lille']();
+  givePosition();
+  expect(ids()).toEqual(['lille']);
+
+  submit('Lille');
+  const position = map.geolocate();
+  givePosition();
+  await answers['Lille']();
+  expect(ids()).toEqual([]);
+  await expect(position).resolves.toBe(NICE);
+});
+
+describe('a search without suggestions', () => {
+  const settings = { filterAutocompleteResults: { maxDistance: 10 }, filterByDistance: { maxDistance: 60 } };
+
+  it('does not say that nothing was found when the list has a larger distance', async () => {
+    const { answers, ids, isMessageOpen, submit } = await createMap(settings);
+
+    submit('Arras');
+    await answers['Arras']();
+
+    expect(ids()).toEqual(['lille']);
+    expect(isMessageOpen()).toBe(false);
+  });
+
+  it('stops saying it once more locations are loaded', async () => {
+    const { answers, map, ids, isMessageOpen, submit } = await createMap(settings);
+    map.setLocations([LOCATIONS[1]]);
+    submit('Arras');
+    await answers['Arras']();
+    expect(ids()).toEqual([]);
+    expect(isMessageOpen()).toBe(true);
+
+    map.setLocations(LOCATIONS);
+
+    expect(ids()).toEqual(['lille']);
+    expect(isMessageOpen()).toBe(false);
+  });
+
+  it('has a message which is not a suggestion', async () => {
+    const { answers, container, map, submit } = await createMap({
+      autocompleteProvider: new Autocomplete({
+        resultsList: { noResults: true, element: (list: HTMLElement) => (list.innerHTML = '<li>Nothing</li>') },
+      }),
+    });
+    const updateFromSearch = jest.spyOn(map as any, 'updateFromSearch');
+    const onError = jest.fn((event: ErrorEvent) => event.preventDefault());
+    window.addEventListener('error', onError);
+    submit('Nowhere');
+    await answers['Nowhere']();
+
+    const input = container.querySelector('input')!;
+    [40, 13].forEach(keyCode => input.dispatchEvent(Object.assign(new Event('keydown'), { keyCode })));
+
+    window.removeEventListener('error', onError);
+    expect(onError).not.toHaveBeenCalled();
+    expect(updateFromSearch).not.toHaveBeenCalled();
+  });
+});
+
+it('closes the popup of the previous search, with or without the search by area', async () => {
+  const givePosition = mockPosition();
+  for (const searchByArea of [false, true]) {
+    const { answers, map, mapProvider, submit } = await createMap({ searchByArea });
+    map.openLocation({ id: 'gand' });
+    mapProvider.closeMarkerTooltip.mockClear();
+    submit('Lille');
+    await answers['Lille']();
+    expect(map.selectedMarker).toBeNull();
+    expect(mapProvider.closeMarkerTooltip).toHaveBeenCalled();
+
+    map.openLocation({ id: 'gand' });
+    map.geolocate();
+    givePosition();
+    expect(map.selectedMarker).toBeNull();
+  }
+});

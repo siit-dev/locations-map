@@ -15,4 +15,6 @@ export interface AutocompleteProvider {
   getResults?: (query?: string) => Promise<AutocompleteResult[]>;
   /** Open the suggestions of a query. With `results`, show these instead of searching for them again. */
   start?: (query?: string, results?: AutocompleteResult[]) => void;
+  /** Close the message that nothing was found, but not the suggestions. */
+  closeNoResults?: () => void;
 }

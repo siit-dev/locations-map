@@ -11,7 +11,7 @@ declare global {
         index: number;
         key: string;
         match: string;
-        value: Record<string, any>;
+        value?: Record<string, any>;
       };
     }>;
   }
@@ -84,7 +84,9 @@ export default class Autocomplete implements AutocompleteProvider {
     this.input.addEventListener('results', () => input?.setAttribute('aria-activedescendant', ''));
 
     this.input.addEventListener('selection', event => {
-      onSelect(event.detail.selection.value.result);
+      // The message that nothing was found can be an item of the list too.
+      const { value } = event.detail.selection;
+      if (value) onSelect(value.result);
     });
 
     return this;
@@ -100,5 +102,9 @@ export default class Autocomplete implements AutocompleteProvider {
     this.knownResults = results;
     this.autocomplete?.start?.(query);
     this.knownResults = undefined;
+  };
+
+  closeNoResults = (): void => {
+    if (this.autocomplete?.feedback?.results?.length === 0) this.autocomplete.close();
   };
 }
