@@ -11,6 +11,8 @@ export interface PaginationProvider {
   setParent: (parent: LocationsMap) => this;
   paginate: () => void;
   clear: () => void;
+  /** Turn to the page of an item, by its index in the filtered locations. */
+  goToItem?: (index: number) => void;
 }
 
 export type { AdvancedPaginationProvider } from './AdvancedPaginationProvider';

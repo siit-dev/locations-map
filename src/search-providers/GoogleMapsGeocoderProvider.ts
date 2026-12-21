@@ -5,9 +5,15 @@ interface GoogleMapsGeocoderProviderOptions {
   region?: string | null;
 }
 
+const getCountry = ({ address_components }: google.maps.GeocoderResult): SearchResult['country'] => {
+  const country = address_components?.find(component => component.types.includes('country'));
+  return country && { code: country.short_name, name: country.long_name };
+};
+
 export default class GoogleMapsGeocoderProvider implements SearchProvider {
   results: SearchResult[] = [];
   region: string | null = 'FR';
+  searchByArea: boolean = false;
 
   constructor(options: GoogleMapsGeocoderProviderOptions = {}) {
     this.region = options.region || this.region;
@@ -18,7 +24,8 @@ export default class GoogleMapsGeocoderProvider implements SearchProvider {
       const geocoder = new google.maps.Geocoder();
       geocoder.geocode(
         {
-          address: `${term}, ` + document.documentElement.lang,
+          // Google can read the language as a country ("Belgique, fr"). The language of the results doesn't need it.
+          address: this.searchByArea ? term : `${term}, ${document.documentElement.lang}`,
           region: this.region ? this.region : undefined,
         },
         (results, status) => {
@@ -31,6 +38,9 @@ export default class GoogleMapsGeocoderProvider implements SearchProvider {
                   longitude: parseFloat(location.lng().toString()),
                   name: item.formatted_address,
                   originalInfo: item,
+                  bounds: (item.geometry.bounds || item.geometry.viewport)?.toJSON(),
+                  country: getCountry(item),
+                  isCountry: item.types?.includes('country'),
                 };
               }) || [];
             resolve(this.results);

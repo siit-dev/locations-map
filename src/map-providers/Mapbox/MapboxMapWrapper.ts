@@ -1,4 +1,4 @@
-import type { GoogleIcon, LocationsMap, MapMarkerInterface, MapPositionInterface } from '../..';
+import type { GoogleIcon, LocationsMap, MapBounds, MapMarkerInterface, MapPositionInterface } from '../..';
 import type MapsWrapperInterface from '../MapsWrapperInterface';
 import type { MapSettingsInterface } from '../MapsWrapperInterface';
 
@@ -493,6 +493,17 @@ export default class MapboxMapWrapper implements MapsWrapperInterface {
     this.map.fitBounds(bounds, {
       padding: 50,
     });
+    return this;
+  }
+
+  fitBounds({ north, south, east, west }: MapBounds): this {
+    this.map?.fitBounds(
+      [
+        [west, south],
+        [west <= east ? east : east + 360, north],
+      ],
+      { padding: 50 },
+    );
     return this;
   }
 }

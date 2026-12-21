@@ -277,12 +277,15 @@ if (container) {
 | `zoom`                 | `8`           | initial zoom value                                                                       |
 | `focusedZoom`          | `17`          | the zoom value when a location is focused                                                |
 | `geolocateOnStart`     | `true`        | Try to geolocate the current user when the map is displayed                              |
+| `geolocationOptions`   |               | The options of the browser's geolocation, for example `{ timeout: 10000 }`               |
 | `scrollToGeolocation`  | `false`       | Scroll to the geolocated position when we apply geolocation                              |
 | `focusOnHover`         | `false`       | Scroll to the hovered store on the map when hovering on the store in the list            |
 | `openOnListClick`      | `false`       | Scroll to the store on the map and open the popup when clicking on the store in the list |
 | `filters`              | `[]`          | The initial set of active filters                                                        |
 | `icon`                 |               | the icon to use, or a callback                                                           |
 | `filterByDistance`     | `false`       | If set, it will filter the locations by distance from the geolocated position            |
+| `searchByArea`         | `false`       | Search countries and regions as an area. See [Search by area](#search-by-area)           |
+| `revealOnMarkerClick`  | `false`       | When clicking on a marker, scroll the list to its location, even on another page         |
 
 The settings can also be added directly on the `locations-map-container` element, inside a `data-settings` attribute (you should put a valid JSON here). The order of "precedence" for the settings are: 1) the default settings; 2) the settings added as `data-settings`; 3) the settings set directly when creating the `LocationsMap` object.
 
@@ -333,6 +336,8 @@ const defaultSettings = {
   icon: null,
   clusterSettings: {},
   geolocateOnStart: true,
+  searchByArea: false,
+  revealOnMarkerClick: false,
   scrollToGeolocation: false,
   focusOnClick: true,
   focusOnHover: false,
@@ -370,6 +375,28 @@ new LocationsMap({
 });
 ```
 
+### Advanced pagination
+
+`AdvancedPagination` has numbered pages with ellipses and previous/next buttons (`mode: 'numbered'`), or loads more locations in the same page (`mode: 'infinite'`). Its texts, tags and classes are settings: see `AdvancedPaginationSettings`.
+
+```javascript
+import { AdvancedPagination } from '@smartimpact-it/locations-map';
+
+new LocationsMap({
+  //...
+  paginationProvider: new AdvancedPagination({
+    itemsPerPage: 10,
+    linkTag: 'button', // can be used with the keyboard, unlike a link without a URL
+    previousPageLabel: 'Page précédente',
+    nextPageLabel: 'Page suivante',
+    pageLabel: 'Page [page]',
+  }),
+  //...
+});
+```
+
+To support `revealOnMarkerClick` and `revealLocation()`, a custom pagination provider needs the optional `goToItem(index)` method.
+
 ## Autocomplete
 
 You can setup autocomplete for the search input field by using the `autocompleteProvider` argument on the `LocationsMap` instance.
@@ -393,6 +420,18 @@ You can implement your own logic for creating filters on the page (for example, 
 locationsMap.setFilters(['big', 'small']);
 ```
 
+## Search by area
+
+A search finds a single position, and `filterByDistance` keeps the locations around it. That suits a city or a postcode, but a search for "Belgium" would only find the locations around the center of the country. With `searchByArea`, the kind of place decides:
+
+- **A country**: the locations whose `country` is that country. It can be written as a name in the page's language or in English, or as an ISO code; pass `searchByArea: { languages: ['fr', 'en', 'nl'] }` for other languages. A location whose `country` is empty or unknown is kept if it is inside the bounds of the country.
+- **Another place larger than the `maxDistance` of `filterByDistance`** (50 km without it), such as a region: the locations inside its bounds, without the ones known to be in another country.
+- **Any other place**, and a small country without any location: the locations by distance, as before.
+
+The map then shows the area of the results, also after `geolocate()`, and goes back to its initial position when the search is cleared.
+
+`GoogleMapsGeocoderProvider` and `NominatimProvider` support it. A custom search provider has to return the `bounds`, `country` and `isCountry` of its results, and gets its `searchByArea` property set to `true`.
+
 ## Methods
 
 You can use the following methods on the `LocationsMap` instance:
@@ -402,6 +441,8 @@ You can use the following methods on the `LocationsMap` instance:
 - `setLocations(newLocations)` - to replace the set of locations (for example, if you want to load them by AJAX)
 - `closePopups()` - close the active popup
 - `focusOnLocation(location)` - scroll the map to a specific location
+- `openLocation(location)` - select a location on the map: scroll the map to it, highlight its marker and open its popup
+- `revealLocation(location)` - show a location in the list: turn to its page, highlight its card and scroll to it
 - `setMapPosition(position)` - set a new position for the map
 - `geolocate()` - try to geolocate the current user
 - `getSearchResults(searchValue)` (promise) - get the results for a specific search string
@@ -422,6 +463,8 @@ There are multiple events dispatched by the location map:
 - `updatingFromSearch.locationsMap` (cancelable) - when search is starting
 - `updatedFromSearch.locationsMap` after search has been done
 - `geolocated.locationsMap` (cancelable) - after geolocation has been successful.
+- `geolocationFailed.locationsMap` (cancelable) - when `geolocate()` was refused or isn't available. Cancel it to display your own message instead of the browser's alert.
+- `revealLocation.locationsMap` (cancelable) - before the list scrolls to a location
 - `showPopup.locationsMap` (cancelable) - when a location is clicked and a popup should be displayed
 - `showPopupOnMap.locationsMap` (cancelable) - when a location is clicked and a popup should be displayed on the map
 - `showPopupOutsideMap.locationsMap` (cancelable) - when a location is clicked and a popup should be displayed outside the map

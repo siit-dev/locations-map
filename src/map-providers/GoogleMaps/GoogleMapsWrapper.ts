@@ -6,7 +6,7 @@ import MapsWrapperInterface, {
 } from '../MapsWrapperInterface';
 import LocationsMap from '../../LocationsMap';
 import { GoogleMapsAPIOptions } from './google-maps-loader';
-import { GoogleInfoWindow, MapOptions, GoogleMarker, GoogleMap, GoogleIcon } from '../..';
+import { GoogleInfoWindow, MapBounds, MapOptions, GoogleMarker, GoogleMap, GoogleIcon } from '../..';
 
 export interface GoogleMapSettingsInterface extends MapSettingsInterface {
   apiSettings?: GoogleMapsAPIOptions;
@@ -214,6 +214,11 @@ export default class GoogleMapsWrapper implements MapsWrapperInterface {
         bounds.extend(position);
       }
     });
+    this.map?.fitBounds(bounds);
+    return this;
+  }
+
+  fitBounds(bounds: MapBounds): this {
     this.map?.fitBounds(bounds);
     return this;
   }

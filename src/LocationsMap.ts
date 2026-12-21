@@ -1,4 +1,5 @@
 import { distance } from './utils/locations-utils';
+import { getBoundsRadius, getPositionsBounds, isInsideBounds, isSameCountry } from './utils/area-utils';
 import MapsWrapperInterface, { MapMarkerInterface } from './map-providers/MapsWrapperInterface';
 import {
   SearchProvider,
@@ -29,6 +30,8 @@ export const defaultSettings = {
   icon: null,
   clusterSettings: {},
   geolocateOnStart: true,
+  searchByArea: false,
+  revealOnMarkerClick: false,
   scrollToGeolocation: false,
   focusOnClick: true,
   openOnListClick: false,
@@ -58,6 +61,8 @@ export default class LocationsMap {
   #locations: LocationData[] = [];
   #filteredLocations: LocationData[] = [];
   #filters: string[] = [];
+  #searchResult: SearchResult | null = null;
+  #isAreaSearch = false;
 
   protected mapWrapper?: MapsWrapperInterface | null;
   protected searchProvider?: SearchProvider | null;
@@ -157,6 +162,9 @@ export default class LocationsMap {
     this.#longitude = longitude;
     this.searchProvider = searchProvider;
     this.displaySearch = !!displaySearch && !!this.searchProvider;
+    if (this.searchProvider && this.settings.searchByArea) {
+      this.searchProvider.searchByArea = true;
+    }
 
     this.paginationProvider = paginationProvider;
     this.paginationProvider?.setParent(this);
@@ -294,11 +302,17 @@ export default class LocationsMap {
     this.popupContainers.forEach(container => {
       container.innerHTML = '';
     });
-    if (this.locationList) {
-      [...this.locationList.querySelectorAll('.location-wrapper.in-focus')].forEach(item =>
-        item.classList.remove('in-focus'),
-      );
-    }
+    this.highlightListedLocation(null);
+    return this;
+  }
+
+  /**
+   * Highlight the card of a location in the list, and only that one. By default, the card of the selected marker.
+   */
+  highlightListedLocation(id: LocationData['id'] | null | undefined = this.selectedMarker?.location?.id): this {
+    this.locationList?.querySelectorAll<HTMLElement>('.location-wrapper').forEach(item => {
+      item.classList.toggle('in-focus', id != null && item.dataset.property == id);
+    });
     return this;
   }
 
@@ -378,7 +392,9 @@ export default class LocationsMap {
   public replaceHTMLPlaceholders = (html: string, location: LocationData): string => {
     const getDistance = (value: number): string | null => {
       let formattedValue = null;
-      if (this.hasClientAddress || this.settings.alwaysDisplayDistance || this.geolocalized) {
+      // The distance to the center of a country or of a region means nothing to the client.
+      const hasPosition = (this.hasClientAddress || this.geolocalized) && !this.#isAreaSearch;
+      if (hasPosition || this.settings.alwaysDisplayDistance) {
         value = value > 20 ? Math.round(value) : Math.round((value + Number.EPSILON) * 10) / 10;
         formattedValue = value.toLocaleString(document.documentElement.lang);
       }
@@ -542,8 +558,12 @@ export default class LocationsMap {
       return false;
     });
 
-    // Filter locations by distance if configured.
-    if (this.settings.filterByDistance) {
+    const isInSearchedArea = this.#searchResult && this.getAreaFilter(this.#searchResult);
+    this.#isAreaSearch = !!isInSearchedArea;
+    if (isInSearchedArea) {
+      this.#filteredLocations = this.#filteredLocations.filter(isInSearchedArea);
+    } else if (this.settings.filterByDistance) {
+      // Filter locations by distance if configured.
       const { maxDistance, executeOnInitialGeolocation = false } = this.settings.filterByDistance;
       const hasUserActionAddress =
         this.hasClientAddress &&
@@ -582,6 +602,29 @@ export default class LocationsMap {
   };
 
   /**
+   * Get the filter for the locations of a country or of another place too large for a search by distance.
+   *
+   * Returns `null` when the search by distance suits the place: its radius, around the center, covers it all. That is
+   * the case of most cities and postcodes. It is also the case of a small country without any location, so that the
+   * ones just across the border are found.
+   */
+  protected getAreaFilter({ bounds, country, isCountry }: SearchResult): ((location: LocationData) => boolean) | null {
+    const { searchByArea, filterByDistance } = this.settings;
+    if (!searchByArea) return null;
+
+    const { languages = [document.documentElement.lang || 'en', 'en'] } = searchByArea === true ? {} : searchByArea;
+    const isInArea = (location: LocationData): boolean => {
+      // The bounds are a rectangle, which also contains places from the neighboring countries.
+      const hasSameCountry = country ? isSameCountry(location.country, country, languages) : null;
+      if (hasSameCountry === false) return false;
+      return (!!isCountry && !!hasSameCountry) || (!!bounds && isInsideBounds(bounds, location));
+    };
+
+    const isLarge = !!bounds && getBoundsRadius(bounds) > ((filterByDistance && filterByDistance.maxDistance) || 50);
+    return isLarge || (isCountry && this.#locations.some(isInArea)) ? isInArea : null;
+  }
+
+  /**
    * update all the content (distances, popups)
    *
    * @param keepPopupsOpen whether to keep the existing map popups open
@@ -596,7 +639,7 @@ export default class LocationsMap {
     if (keepPopupsOpen) {
       if (this.selectedMarker) {
         // regenerate the popup content
-        this.onMarkerClick(this.selectedMarker);
+        this.selectMarker(this.selectedMarker);
       }
     } else {
       this.closePopups();
@@ -667,15 +710,20 @@ export default class LocationsMap {
     // trigger geolocation
     if (this.settings.geolocateOnStart && navigator.geolocation) {
       setTimeout(() => {
-        navigator.geolocation.getCurrentPosition(position => {
-          if (this.dispatchEvent('geolocated', { detail: { position } })) {
-            this.hasClientAddress = true;
-            this.geolocalized = true;
-            this.geolocalizedByUserAction = false;
-            this.hasSelectedSearchLocation = false;
-            this.setMapPosition(position, true);
-          }
-        });
+        navigator.geolocation.getCurrentPosition(
+          position => {
+            if (this.dispatchEvent('geolocated', { detail: { position } })) {
+              this.#searchResult = null;
+              this.hasClientAddress = true;
+              this.geolocalized = true;
+              this.geolocalizedByUserAction = false;
+              this.hasSelectedSearchLocation = false;
+              this.setMapPosition(position, true);
+            }
+          },
+          undefined,
+          this.settings.geolocationOptions,
+        );
       }, 2500);
     }
 
@@ -750,7 +798,12 @@ export default class LocationsMap {
   protected addListeners = () => {
     // geolocate
     const geolocationTriggers = this.uiContainer.querySelectorAll('[data-geolocate-trigger]');
-    [...geolocationTriggers].forEach(button => button.addEventListener('click', this.geolocate));
+    // `geolocate` has already reported its failure when it rejects.
+    [...geolocationTriggers].forEach(button =>
+      button.addEventListener('click', () => {
+        this.geolocate().catch(() => undefined);
+      }),
+    );
 
     if (this.locationList) {
       // pan to location when clicking on the list
@@ -790,30 +843,52 @@ export default class LocationsMap {
       return false;
     }
 
-    this.onMarkerClick(marker);
+    this.selectMarker(marker);
     this.focusOnLocation(marker.location);
     return true;
+  };
+
+  /**
+   * Show a location in the list: turn to its page, highlight its card and scroll to it.
+   *
+   * @returns the card, or `null` if the location isn't in the current results
+   */
+  public revealLocation = ({ id }: Pick<LocationData, 'id'>): HTMLElement | null => {
+    const index = this.#filteredLocations.findIndex(location => location.id == id);
+    if (index < 0 || !this.locationList) {
+      return null;
+    }
+
+    this.paginationProvider?.goToItem?.(index);
+    this.highlightListedLocation(id);
+    const element = this.locationList.querySelector<HTMLElement>('.location-wrapper.in-focus');
+    const location = this.#filteredLocations[index];
+    if (element && this.dispatchEvent('revealLocation', { detail: { location, element } })) {
+      const hasReducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      element.scrollIntoView({ behavior: hasReducedMotion ? 'auto' : 'smooth', block: 'center' });
+    }
+    return element;
   };
 
   /**
    * handle marker clicks
    */
   protected onMarkerClick = (marker: MapMarkerInterface) => {
+    this.selectMarker(marker);
+    if (this.settings.revealOnMarkerClick && marker.location) {
+      this.revealLocation(marker.location);
+    }
+  };
+
+  /**
+   * Highlight a marker and its card, and display its popup.
+   */
+  protected selectMarker = (marker: MapMarkerInterface) => {
     if (!marker.location) {
       return;
     }
 
-    if (this.locationList) {
-      // deselect other focused locations
-      [...this.locationList.querySelectorAll(`.location-wrapper.in-focus`)].forEach(item =>
-        item.classList.remove('in-focus'),
-      );
-
-      // select the new one
-      this.locationList
-        .querySelector(`.location-wrapper[data-property="${marker.location?.id}"]`)
-        ?.classList.add('in-focus');
-    }
+    this.highlightListedLocation(marker.location.id);
 
     // make sure we have the updated distance values
     const location = this.#locations.find(location => location.id == marker.location?.id);
@@ -980,6 +1055,43 @@ export default class LocationsMap {
   };
 
   /**
+   * Update the results for a new position and show their area on the map: the locations found and, for a search by
+   * distance, the position they are near to. Without results, show the place itself.
+   */
+  protected showResults(position: Pick<SearchResult, 'latitude' | 'longitude' | 'bounds'>): void {
+    // The selected location may not be in the new results.
+    this.closePopups();
+    this.setMapPosition({ coords: position }, false, false);
+
+    let bounds = null;
+    if (this.#isAreaSearch) {
+      // A country can have locations far away from it (overseas territories), which would zoom out to the whole world.
+      const { bounds: placeBounds } = position;
+      const inside = placeBounds
+        ? this.#filteredLocations.filter(location => isInsideBounds(placeBounds, location))
+        : [];
+      bounds = getPositionsBounds(inside.length ? inside : this.#filteredLocations) || placeBounds;
+    } else if (this.settings.filterByDistance && this.#filteredLocations.length) {
+      bounds = getPositionsBounds([...this.#filteredLocations, position]);
+    }
+
+    if (bounds && this.mapWrapper?.fitBounds) {
+      this.mapWrapper.fitBounds(bounds);
+    } else {
+      this.mapWrapper?.panTo(position, this.settings.focusedAreaZoom || 10);
+    }
+  }
+
+  /**
+   * Report a failed geolocation. The message is only displayed if nothing else handles the event.
+   */
+  protected onGeolocationFailed = (message: string, error?: GeolocationPositionError): void => {
+    if (this.dispatchEvent('geolocationFailed', { detail: { message, error } })) {
+      alert(message);
+    }
+  };
+
+  /**
    * trigger geolocation
    */
   geolocate = (): Promise<GeolocationPosition> => {
@@ -988,24 +1100,28 @@ export default class LocationsMap {
         navigator.geolocation.getCurrentPosition(
           position => {
             if (this.dispatchEvent('geolocated', { detail: { position } })) {
+              this.#searchResult = null;
               this.hasClientAddress = true;
               this.geolocalizedByUserAction = true;
               this.hasSelectedSearchLocation = false;
-              this.setMapPosition(position);
+              if (this.settings.searchByArea) {
+                this.showResults(position.coords);
+              } else {
+                this.setMapPosition(position);
+              }
             }
             resolve(position);
           },
           error => {
-            alert(error.message);
+            this.onGeolocationFailed(error.message, error);
             console.error(error);
             reject(error);
           },
+          this.settings.geolocationOptions,
         );
       } else {
         reject('Not available');
-        if (this.dispatchEvent('geolocationFailed')) {
-          alert('Geolocation not available');
-        }
+        this.onGeolocationFailed('Geolocation not available');
       }
     });
   };
@@ -1045,6 +1161,14 @@ export default class LocationsMap {
     this.hasClientAddress = true;
     this.geolocalizedByUserAction = false;
     this.hasSelectedSearchLocation = true;
+
+    if (this.settings.searchByArea) {
+      this.#searchResult = result;
+      this.showResults(result);
+      this.dispatchEvent('updatedFromSearch', { detail: { result } });
+      return this;
+    }
+
     this.setMapPosition({
       coords: result,
     });
@@ -1068,7 +1192,9 @@ export default class LocationsMap {
   doSearch = async () => {
     const searchValue = this.searchInput ? this.searchInput.value : '';
 
-    if (!searchValue.trim().length && this.geolocalized) {
+    if (!searchValue.trim().length && this.settings.searchByArea) {
+      this.clearUserAddress();
+    } else if (!searchValue.trim().length && this.geolocalized) {
       this.mapWrapper?.panTo(
         {
           latitude: this.#latitude,
@@ -1115,14 +1241,13 @@ export default class LocationsMap {
     // Limit the results only to those that have locations in the maxDistance area.
     const { maxDistance = null } = this.settings.filterAutocompleteResults || {};
     if (maxDistance && maxDistance > 0) {
-      // Find the results that have locations within the maxDistance.
-      results = results.filter(result => {
-        const found = this.#locations.find(
-          location =>
-            distance(location.latitude, location.longitude, result.result.latitude, result.result.longitude, 'K') <=
-            maxDistance,
-        );
-        return !!found;
+      // Find the results that have locations in their area, or within the maxDistance.
+      results = results.filter(({ result }) => {
+        const isInArea =
+          this.getAreaFilter(result) ||
+          (location =>
+            distance(location.latitude, location.longitude, result.latitude, result.longitude, 'K') <= maxDistance);
+        return this.#locations.some(isInArea);
       });
     }
 
@@ -1139,6 +1264,14 @@ export default class LocationsMap {
   };
 
   clearUserAddress = (): this => {
+    // The map followed the search, so it goes back to its initial position too.
+    if (this.settings.searchByArea && this.hasClientAddress) {
+      const { latitude, longitude } = this.settings;
+      this.closePopups();
+      this.mapWrapper?.panTo({ latitude, longitude }, this.#zoom);
+    }
+
+    this.#searchResult = null;
     this.hasClientAddress = false;
     this.geolocalized = false;
     this.geolocalizedByUserAction = false;
