@@ -1,4 +1,4 @@
-import type { GoogleIcon, LocationsMap, MapMarkerInterface, MapPositionInterface } from '../..';
+import type { GoogleIcon, LocationsMap, MapBounds, MapMarkerInterface, MapPositionInterface } from '../..';
 import type MapsWrapperInterface from '../MapsWrapperInterface';
 import type { MapSettingsInterface } from '../MapsWrapperInterface';
 
@@ -464,19 +464,24 @@ export default class MapboxMapWrapper implements MapsWrapperInterface {
     return this.mapMarkers || [];
   }
 
+  // The zoom that follows `panTo`. A newer view of the map cancels it.
+  protected zoomTimeout?: ReturnType<typeof setTimeout>;
+
   panTo(position: MapPositionInterface, zoom: number | null | undefined): this {
     this.map?.panTo({
       lat: position.latitude,
       lng: position.longitude,
     });
     if (zoom) {
-      setTimeout(() => this.setZoom(zoom), 300);
+      clearTimeout(this.zoomTimeout);
+      this.zoomTimeout = setTimeout(() => this.setZoom(zoom), 300);
     }
 
     return this;
   }
 
   setZoom(zoom: number): this {
+    clearTimeout(this.zoomTimeout);
     this.map?.setZoom(zoom);
     return this;
   }
@@ -486,6 +491,7 @@ export default class MapboxMapWrapper implements MapsWrapperInterface {
       return this;
     }
 
+    clearTimeout(this.zoomTimeout);
     const bounds = new this.mapboxgl.LngLatBounds();
     this.mapMarkers.forEach(marker => {
       bounds.extend(marker.getLngLat());
@@ -493,6 +499,18 @@ export default class MapboxMapWrapper implements MapsWrapperInterface {
     this.map.fitBounds(bounds, {
       padding: 50,
     });
+    return this;
+  }
+
+  fitBounds({ north, south, east, west }: MapBounds): this {
+    clearTimeout(this.zoomTimeout);
+    this.map?.fitBounds(
+      [
+        [west, south],
+        [west <= east ? east : east + 360, north],
+      ],
+      { padding: 50 },
+    );
     return this;
   }
 }

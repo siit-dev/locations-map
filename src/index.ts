@@ -44,6 +44,9 @@ export type {
   IconCallback,
   Icon,
   LocationContainerSettings,
+  MapBounds,
+  SearchByAreaSettings,
+  SearchOptions,
   SearchProvider,
 } from './types/interfaces';
 
@@ -129,6 +132,19 @@ declare global {
     'geolocated.locationsMap': CustomEvent<{
       locationsMap: LocationsMap;
       position: GeolocationPosition;
+    }>;
+    'geolocationFailed.locationsMap': CustomEvent<{
+      locationsMap: LocationsMap;
+      /** Not set when the browser has no geolocation at all. */
+      error?: GeolocationPositionError;
+      message: string;
+      /** Whether it is the request of `geolocateOnStart`, and not of the client. */
+      isAutomatic: boolean;
+    }>;
+    'revealLocation.locationsMap': CustomEvent<{
+      locationsMap: LocationsMap;
+      location: LocationData;
+      element: HTMLElement;
     }>;
     'showPopup.locationsMap': CustomEvent<{
       locationsMap: LocationsMap;

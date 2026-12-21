@@ -35,9 +35,18 @@ export default class Pagination implements PaginationProvider {
     // initialize the pagination
     if (this.parent && this.parent.filteredLocations.length > (this.settings.page || 0)) {
       this.paginationList = new List(locationList, this.settings);
+      // The cards keep their classes while their page is hidden, so the selected card can have changed.
+      this.paginationList.on('updated', () => this.parent?.highlightListedLocation());
     }
 
     return this;
+  };
+
+  goToItem = (index: number): void => {
+    const itemsPerPage = this.settings.page || 0;
+    if (this.paginationList && itemsPerPage > 0) {
+      this.paginationList.show(index - (index % itemsPerPage) + 1, itemsPerPage);
+    }
   };
 
   clear = (): this => {

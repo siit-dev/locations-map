@@ -27,6 +27,7 @@ function makeParentMock(locations: LocationData[]): LocationsMap {
       `<div class="location-wrapper location-item-wrapper" data-property="${location.id}">${location.name}</div>`,
     generateResultsCount: (count: number) =>
       count > 0 ? `<div class="results-count">${count} results</div>` : '',
+    highlightListedLocation: jest.fn(),
   } as unknown as LocationsMap;
 }
 

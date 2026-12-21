@@ -1,5 +1,5 @@
 import { GoogleIcon } from '..';
-import { Icon, LocationData } from '../types/interfaces';
+import { Icon, LocationData, MapBounds } from '../types/interfaces';
 import LocationsMap from '../LocationsMap';
 
 export interface MapPositionInterface {
@@ -42,6 +42,11 @@ export default interface MapsWrapperInterface {
    * Zoom to the bounds of the map markers
    */
   zoomToContent: () => this;
+
+  /**
+   * Show the whole bounds on the map. Optional, for the providers created before it existed.
+   */
+  fitBounds?: (bounds: MapBounds) => this;
 
   displayMarkerTooltip: (marker: MapMarkerInterface, content: string) => this;
   closeMarkerTooltip: () => this;
