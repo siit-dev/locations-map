@@ -1,4 +1,6 @@
-import { APIOptions, importLibrary, setOptions } from '@googlemaps/js-api-loader';
+import { importLibrary, setOptions } from '@googlemaps/js-api-loader';
+// The loader's declarations are ESM even when a Node16 consumer reads our shared .d.ts files.
+import type { APIOptions } from '@googlemaps/js-api-loader' with { 'resolution-mode': 'import' };
 
 export interface LegacyGoogleMapsAPIOptions {
   apiKey?: string;
