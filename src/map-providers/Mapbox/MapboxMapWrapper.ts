@@ -464,19 +464,24 @@ export default class MapboxMapWrapper implements MapsWrapperInterface {
     return this.mapMarkers || [];
   }
 
+  // The zoom that follows `panTo`. A newer view of the map cancels it.
+  protected zoomTimeout?: ReturnType<typeof setTimeout>;
+
   panTo(position: MapPositionInterface, zoom: number | null | undefined): this {
     this.map?.panTo({
       lat: position.latitude,
       lng: position.longitude,
     });
     if (zoom) {
-      setTimeout(() => this.setZoom(zoom), 300);
+      clearTimeout(this.zoomTimeout);
+      this.zoomTimeout = setTimeout(() => this.setZoom(zoom), 300);
     }
 
     return this;
   }
 
   setZoom(zoom: number): this {
+    clearTimeout(this.zoomTimeout);
     this.map?.setZoom(zoom);
     return this;
   }
@@ -486,6 +491,7 @@ export default class MapboxMapWrapper implements MapsWrapperInterface {
       return this;
     }
 
+    clearTimeout(this.zoomTimeout);
     const bounds = new this.mapboxgl.LngLatBounds();
     this.mapMarkers.forEach(marker => {
       bounds.extend(marker.getLngLat());
@@ -497,6 +503,7 @@ export default class MapboxMapWrapper implements MapsWrapperInterface {
   }
 
   fitBounds({ north, south, east, west }: MapBounds): this {
+    clearTimeout(this.zoomTimeout);
     this.map?.fitBounds(
       [
         [west, south],

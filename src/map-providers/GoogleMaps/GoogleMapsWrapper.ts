@@ -188,24 +188,30 @@ export default class GoogleMapsWrapper implements MapsWrapperInterface {
     return this.mapMarkers || [];
   }
 
+  // The zoom that follows `panTo`. A newer view of the map cancels it.
+  protected zoomTimeout?: ReturnType<typeof setTimeout>;
+
   panTo(position: MapPositionInterface, zoom: number | null | undefined): this {
     this.map?.panTo({
       lat: position.latitude,
       lng: position.longitude,
     });
     if (zoom) {
-      setTimeout(() => this.setZoom(zoom), 300);
+      clearTimeout(this.zoomTimeout);
+      this.zoomTimeout = setTimeout(() => this.setZoom(zoom), 300);
     }
 
     return this;
   }
 
   setZoom(zoom: number): this {
+    clearTimeout(this.zoomTimeout);
     this.map?.setZoom(zoom);
     return this;
   }
 
   zoomToContent(): this {
+    clearTimeout(this.zoomTimeout);
     // Zoom to the bounds of the markers
     const bounds = new google.maps.LatLngBounds();
     this.mapMarkers?.forEach(marker => {
@@ -219,6 +225,7 @@ export default class GoogleMapsWrapper implements MapsWrapperInterface {
   }
 
   fitBounds(bounds: MapBounds): this {
+    clearTimeout(this.zoomTimeout);
     this.map?.fitBounds(bounds);
     return this;
   }

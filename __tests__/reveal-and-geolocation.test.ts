@@ -80,6 +80,49 @@ describe.each([
     click(4);
     expect(focused()).toEqual(['gid://4']);
   });
+
+  it('keeps the card in the list while more locations are loaded', async () => {
+    const { click, container, map, focused } = await createMap({ paginationProvider: makePagination() });
+    // The next locations come before the others in the list.
+    const load = (count: number) =>
+      map.updateLocations(locations => [
+        ...locations,
+        ...Array.from({ length: count }, (_, i) => ({
+          id: `new://${locations.length + i}`,
+          name: 'New',
+          latitude: 0,
+          longitude: 0.001 * (locations.length + i),
+        })),
+      ]);
+    click(12);
+
+    load(10);
+    map.updateContent();
+
+    expect(focused()).toEqual(['gid://12']);
+    expect(container.querySelectorAll('.location-wrapper').length).toBeLessThanOrEqual(35);
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+
+    // Other filters or another position start again from the first locations.
+    map.setMapPosition({ coords: { latitude: 0, longitude: 0 } });
+    if (makePagination()) expect(focused()).toEqual([]);
+  });
+});
+
+it('does not turn the page again after the client has left it', async () => {
+  const { click, container, map } = await createMap({
+    paginationProvider: new AdvancedPagination({ itemsPerPage: 10, scrollToTopOnPageChange: true }),
+  });
+  const page = () => container.querySelector('[aria-current]')?.textContent;
+  click(22);
+  expect(page()).toBe('3');
+  expect(scrollIntoView).toHaveBeenCalledTimes(1); // to the card, and not to the top of the list
+  map.updateContent();
+  expect(page()).toBe('3');
+
+  container.querySelector<HTMLElement>('[data-page="1"]')!.click();
+  map.updateContent();
+  expect(page()).toBe('1');
 });
 
 it('does not turn the page or scroll by default, nor when the content is updated', async () => {

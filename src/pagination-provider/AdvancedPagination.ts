@@ -254,7 +254,15 @@ export class AdvancedPagination extends AdvancedPaginationProvider {
    * Does **not** clear the render cache — web component state is preserved.
    */
   goToPage = (page: number): this => {
-    if (!this.parent || !this.target) return this;
+    this.#showPage(page);
+    if (this.settings.scrollToTopOnPageChange) {
+      this.target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+    return this;
+  };
+
+  #showPage(page: number): void {
+    if (!this.parent || !this.target) return;
 
     const locations = this.parent.filteredLocations;
     const totalPages = this.#getTotalPages(locations.length);
@@ -289,15 +297,10 @@ export class AdvancedPagination extends AdvancedPaginationProvider {
       oldControls.remove();
     }
 
-    if (this.settings.scrollToTopOnPageChange) {
-      this.target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
-
     // The cards are cached with their classes, so the selected card can have changed.
     this.parent.highlightListedLocation();
     this.#dispatchPaginationEvent('advancedPagination:pageChange', { currentPage: this.#currentPage, totalPages });
-    return this;
-  };
+  }
 
   goToItem(index: number): void {
     if (this.settings.mode === 'infinite') {
@@ -312,7 +315,7 @@ export class AdvancedPagination extends AdvancedPaginationProvider {
 
     const page = Math.floor(index / this.settings.itemsPerPage) + 1;
     if (page !== this.#currentPage) {
-      this.goToPage(page);
+      this.#showPage(page);
     }
   }
 

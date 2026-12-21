@@ -445,7 +445,7 @@ You can use the following methods on the `LocationsMap` instance:
 - `closePopups()` - close the active popup
 - `focusOnLocation(location)` - scroll the map to a specific location
 - `openLocation(location)` - select a location on the map: scroll the map to it, highlight its marker and open its popup
-- `revealLocation(location)` - show a location in the list: turn to its page, highlight its card and scroll to it
+- `revealLocation(location)` - show a location in the list: turn to its page, highlight its card and scroll to it. The card stays in the list when more locations are loaded, until the visitor turns to another page
 - `setMapPosition(position)` - set a new position for the map
 - `geolocate()` - try to geolocate the current user
 - `getSearchResults(searchValue)` (promise) - get the results for a specific search string

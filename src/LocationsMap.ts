@@ -77,6 +77,11 @@ export default class LocationsMap {
   #isMapFollowingResults = false;
   #shownArea: string | null = null;
 
+  #isUpdatingMap = false;
+
+  // The location that `revealLocation` shows in the list, until the client turns to another page.
+  #revealedId: LocationData['id'] | null = null;
+
   protected mapWrapper?: MapsWrapperInterface | null;
   protected searchProvider?: SearchProvider | null;
   protected paginationProvider?: PaginationProvider | null;
@@ -252,6 +257,7 @@ export default class LocationsMap {
    * set the filters
    */
   setFilters(filters: string[] | null): this {
+    this.#revealedId = null;
     this.applyFilters(filters || []);
     if (this.displaySearch) {
       this.updateLocationsListContent();
@@ -600,9 +606,11 @@ export default class LocationsMap {
       this.#filteredLocations = this.#filteredLocations.sort(this.settings.customSorter);
     }
 
-    this.mapWrapper?.filterMarkers(marker => {
-      return !!this.#filteredLocations.find(location => marker.location?.id == location.id);
-    });
+    this.#updateMap(() =>
+      this.mapWrapper?.filterMarkers(marker => {
+        return !!this.#filteredLocations.find(location => marker.location?.id == location.id);
+      }),
+    );
 
     // More locations or other filters can bring results to a search that had none.
     if (this.#isNothingFound && this.#hasSearchResults()) {
@@ -617,6 +625,16 @@ export default class LocationsMap {
     });
     return this;
   };
+
+  /**
+   * Update the map without losing the selected location. Mapbox closes the popup to filter the clusters, and before it
+   * opens the popup again.
+   */
+  #updateMap(update: () => void): void {
+    this.#isUpdatingMap = true;
+    update();
+    this.#isUpdatingMap = false;
+  }
 
   /**
    * Whether the list shows locations found by the search. Without a maximum distance, it always shows all of them.
@@ -667,9 +685,12 @@ export default class LocationsMap {
   updateContent = (keepPopupsOpen: boolean = true): this => {
     this.dispatchEvent('updatingContent', { detail: { keepPopupsOpen } });
 
+    if (!this.#findListedLocation(this.#revealedId)) this.#revealedId = null;
+
     this.updateLocationsDistanceAndStatus();
     this.applyFilters();
     this.updateLocationsListContent();
+    this.#goToRevealedLocation();
 
     if (keepPopupsOpen) {
       if (this.selectedMarker) {
@@ -874,7 +895,7 @@ export default class LocationsMap {
 
     // listen to popup closing
     this.uiContainer.addEventListener('closedPopup.locationsMap', () => {
-      this.closePopups();
+      if (!this.#isUpdatingMap) this.closePopups();
     });
 
     // listen to "close-popup" click
@@ -909,21 +930,43 @@ export default class LocationsMap {
    * @returns the card, or `null` if the location isn't in the current results
    */
   public revealLocation = ({ id }: Pick<LocationData, 'id'>): HTMLElement | null => {
-    const index = this.#filteredLocations.findIndex(location => location.id == id);
-    if (index < 0 || !this.locationList) {
+    this.#revealedId = id;
+    const location = this.#goToRevealedLocation();
+    if (!location) {
       return null;
     }
 
-    this.paginationProvider?.goToItem?.(index);
     this.highlightListedLocation(id);
-    const element = this.locationList.querySelector<HTMLElement>('.location-wrapper.in-focus');
-    const location = this.#filteredLocations[index];
+    const element = this.#findListedLocation(id);
     if (element && this.dispatchEvent('revealLocation', { detail: { location, element } })) {
       const hasReducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
       element.scrollIntoView({ behavior: hasReducedMotion ? 'auto' : 'smooth', block: 'center' });
     }
     return element;
   };
+
+  /**
+   * Turn to the page of the revealed location, wherever it is in the list now.
+   */
+  #goToRevealedLocation(): LocationData | null {
+    const id = this.#revealedId;
+    const index = this.#filteredLocations.findIndex(location => id != null && location.id == id);
+    if (index < 0 || !this.locationList) {
+      this.#revealedId = null;
+      return null;
+    }
+
+    this.paginationProvider?.goToItem?.(index);
+    return this.#filteredLocations[index];
+  }
+
+  /**
+   * Find the card of a location, if it is on the current page of the list.
+   */
+  #findListedLocation(id: LocationData['id'] | null): HTMLElement | null {
+    const cards = this.locationList?.querySelectorAll<HTMLElement>('.location-wrapper') || [];
+    return [...cards].find(({ dataset }) => id != null && dataset.property == id) || null;
+  }
 
   /**
    * handle marker clicks
@@ -977,7 +1020,7 @@ export default class LocationsMap {
           detail,
         })
       ) {
-        this.mapWrapper?.displayMarkerTooltip(marker, popupHtml);
+        this.#updateMap(() => this.mapWrapper?.displayMarkerTooltip(marker, popupHtml));
       }
     }
   };
@@ -1103,6 +1146,8 @@ export default class LocationsMap {
   };
 
   #applyPosition(position: Position | GeolocationPosition, firstTime: boolean, panToLocation: boolean | null): this {
+    // The nearest locations are on the first page.
+    this.#revealedId = null;
     this.#latitude = position.coords.latitude;
     this.#longitude = position.coords.longitude;
 
@@ -1377,6 +1422,7 @@ export default class LocationsMap {
       this.mapWrapper?.panTo({ latitude, longitude }, this.#zoom);
     }
 
+    if (this.hasClientAddress) this.#revealedId = null;
     this.#pendingSearch = null;
     this.#isNothingFound = false;
     this.#searchResult = null;
