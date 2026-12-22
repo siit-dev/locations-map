@@ -24,6 +24,12 @@ export interface FranceGovSearchProviderOptions {
   type?: string;
 }
 
+/**
+ * Search for addresses in France with the public geocoding service of the Géoplateforme (IGN). It needs no key and
+ * accepts 50 requests per second from each IP address.
+ *
+ * @see https://data.geopf.fr/geocodage/openapi
+ */
 export default class FranceGovSearchProvider implements SearchProvider {
   results: SearchResult[] = [];
   type: string | null = null;
@@ -33,7 +39,7 @@ export default class FranceGovSearchProvider implements SearchProvider {
   }
 
   _callAPI = async (url: string): Promise<SearchResult[]> => {
-    return fetch(window.location.protocol + url, {
+    return fetch(url, {
       method: 'GET',
       headers: {
         'Content-Type': 'application/json',
@@ -68,14 +74,31 @@ export default class FranceGovSearchProvider implements SearchProvider {
       });
   };
 
-  search = async (searchFor: string): Promise<SearchResult[]> => {
-    const url = `//api-adresse.data.gouv.fr/search/?q=${searchFor}&limit=10` + (this.type ? `&type=${this.type}` : '');
-    return this._callAPI(url);
+  protected searchAddresses = async (searchFor: string, type: string | null): Promise<SearchResult[]> => {
+    // The service answers with an error to a text that is shorter than 3 characters or longer than 200, or that doesn't
+    // start with a letter or a number.
+    const query = searchFor
+      .replace(/^[^\dA-Za-zÀ-ÿŒœ]+/, '')
+      .trim()
+      .slice(0, 200);
+    if (query.length < 3) {
+      this.results = [];
+      return [];
+    }
+
+    const parameters = new URLSearchParams({ q: query, limit: '10', ...(type && { type }) });
+    return this._callAPI(`https://data.geopf.fr/geocodage/search?${parameters}`);
   };
 
+  search = async (searchFor: string): Promise<SearchResult[]> => {
+    return this.searchAddresses(searchFor, this.type);
+  };
+
+  /**
+   * Search for the towns of a postcode. Without the type, the service also returns its streets.
+   */
   searchZip = (searchFor: string): Promise<SearchResult[]> => {
-    const url = `//franceGovSearch.openstreetmap.org/search?format=json&postalcode=${searchFor}&type=postcode&limit=10`;
-    return this._callAPI(url);
+    return this.searchAddresses(searchFor, 'municipality');
   };
 
   getAutocompleteData = (results = this.results): AutocompleteResult[] => {
