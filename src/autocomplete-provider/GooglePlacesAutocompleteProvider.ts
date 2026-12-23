@@ -270,7 +270,7 @@ export default class GooglePlacesAutocompleteProvider extends Autocomplete {
       return results;
     } catch (error) {
       if (requestVersion === this.requestVersion) {
-        this.reportFailedSuggestions(error, query);
+        this.reportFailure(error, query, true);
         this.resetSessionData();
         this.suggestions = [];
         return [];
@@ -292,7 +292,15 @@ export default class GooglePlacesAutocompleteProvider extends Autocomplete {
       const place = prediction.toPlace();
       const fields = ['location', 'formattedAddress'];
       if (searchByArea) fields.push('viewport', 'addressComponents');
-      await place.fetchFields({ fields });
+      try {
+        await place.fetchFields({ fields });
+      } catch (error) {
+        // The list and the map stay as they are, so the page has to say why. A newer choice or text doesn't care.
+        if (selectionVersion === this.requestVersion) {
+          this.reportFailure(error, prediction.text?.text || this.input?.value, false);
+        }
+        return;
+      }
 
       // A second selection supersedes this one while its details are loading.
       if (selectionVersion !== this.requestVersion) {
@@ -310,7 +318,7 @@ export default class GooglePlacesAutocompleteProvider extends Autocomplete {
         await onSelect(result);
       }
     } catch (_error) {
-      // Places failures should not reject autoComplete.js event handling or move the map.
+      // An error of the page's own callback should not reject autoComplete.js event handling.
     } finally {
       if (this.pendingSelection === selectionVersion) this.pendingSelection = undefined;
       if (selectionVersion === this.requestVersion) {

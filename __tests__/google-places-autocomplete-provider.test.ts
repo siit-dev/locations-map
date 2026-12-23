@@ -385,14 +385,40 @@ it('swallows selection failures, leaves the map callback untouched, and rotates 
     fetchFields: jest.fn().mockRejectedValue(new Error('Details unavailable')),
   };
   const prediction = makePrediction('Unavailable', place);
-  const { config, input, onSelect } = setupProvider();
+  const { config, input, onSelect, provider } = setupProvider();
+  const dispatchEvent = jest.fn();
+  provider.setParent({ dispatchEvent } as any);
   await config.data.src('Una');
   input.dispatchEvent(new CustomEvent('selection', { detail: { selection: { value: { prediction } } } }));
   await flushPromises();
   expect(onSelect).not.toHaveBeenCalled();
+  expect(dispatchEvent.mock.calls).toEqual([
+    [
+      'searchFailed',
+      { detail: { searchValue: 'Unavailable', error: new Error('Details unavailable'), isSuggestion: false } },
+    ],
+  ]);
 
   await config.data.src('Retry');
   expect(google.SessionToken).toHaveBeenCalledTimes(2);
+});
+
+it('does not report an error of the page itself as a failed search', async () => {
+  setupGoogle();
+  const place = {
+    formattedAddress: 'Paris, France',
+    location: { lat: 48.8566, lng: 2.3522 },
+    fetchFields: jest.fn().mockResolvedValue(undefined),
+  };
+  const { input, onSelect, provider } = setupProvider();
+  const dispatchEvent = jest.fn();
+  provider.setParent({ dispatchEvent } as any);
+  onSelect.mockRejectedValue(new Error('Bug in the page'));
+  const selection = { value: { prediction: makePrediction('Paris', place) } };
+  input.dispatchEvent(new CustomEvent('selection', { detail: { selection } }));
+  await flushPromises();
+  expect(onSelect).toHaveBeenCalled();
+  expect(dispatchEvent).not.toHaveBeenCalled();
 });
 
 it.each([
@@ -419,7 +445,9 @@ it.each([
     fetchFields,
   };
   const prediction = makePrediction('Paris', place);
-  const { config, input } = setupProvider();
+  const { config, input, provider } = setupProvider();
+  const dispatchEvent = jest.fn();
+  provider.setParent({ dispatchEvent } as any);
   await config.data.src('Par');
   input.dispatchEvent(new CustomEvent('selection', { detail: { selection: { value: { prediction } } } }));
   await flushPromises();
@@ -429,6 +457,7 @@ it.each([
 
   settle(settleDetails!, rejectDetails!);
   await flushPromises();
+  expect(dispatchEvent).not.toHaveBeenCalled();
   await config.data.src('Newer query');
   expect(google.SessionToken).toHaveBeenCalledTimes(2);
 });

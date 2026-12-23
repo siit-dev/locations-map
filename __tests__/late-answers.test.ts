@@ -372,4 +372,84 @@ describe('a search that fails', () => {
     await rejections.Lille();
     expect(failures).toEqual([['Lille', true, 'Service down']]);
   });
+
+  it('leaves the suggestions for a newer text alone, as any late answer does', async () => {
+    const failures: unknown[] = [];
+    const answers: Record<string, { resolve: (names: string[]) => Promise<void>; reject: () => Promise<void> }> = {};
+    let results: any[] = [];
+    const search = (query: string) =>
+      new Promise<any[]>((resolve, reject) => {
+        answers[query] = {
+          resolve: names => {
+            results = names.map(name => ({ ...LILLE, name }));
+            resolve(results);
+            return flushPromises();
+          },
+          reject: () => {
+            reject(new Error('Service down'));
+            return flushPromises();
+          },
+        };
+      });
+    const { container } = await createMap({
+      searchProvider: {
+        search,
+        searchZip: search,
+        getAutocompleteData: () => results.map(result => ({ title: result.name, result })),
+      },
+      autocompleteProvider: new Autocomplete({ debounce: 0, threshold: 2 }),
+    });
+    const listbox = () => container.querySelector('[role="listbox"]')!;
+    container.addEventListener('searchFailed.locationsMap', ({ detail }) => {
+      failures.push(detail.searchValue);
+    });
+    const input = container.querySelector('input')!;
+    const type = async (value: string) => {
+      input.value = value;
+      input.dispatchEvent(new Event('input'));
+      await flushPromises();
+      await flushPromises();
+    };
+    const titles = () => Array.from(container.querySelectorAll('[role="option"]'), ({ textContent }) => textContent);
+
+    await type('Lil');
+    await type('Lill');
+    await type('Lille');
+    await answers.Lille.resolve(['Lille', 'Lillers']);
+    // The second suggestion stays the one that Enter applies.
+    const press = (key: string, keyCode: number) =>
+      input.dispatchEvent(new KeyboardEvent('keydown', { key, keyCode, cancelable: true }));
+    press('ArrowDown', 40);
+    press('ArrowDown', 40);
+    const chosen = input.getAttribute('aria-activedescendant');
+    expect(chosen).toBeTruthy();
+    await answers.Lill.resolve(['Lilliputia']);
+    await answers.Lil.reject();
+    expect(titles()).toEqual(['Lille', 'Lillers']);
+    expect(input.getAttribute('aria-activedescendant')).toBe(chosen);
+    expect(failures).toEqual([]);
+
+    // An answer that comes after a choice, or after the text was emptied, leaves the list closed.
+    await type('Arr');
+    await type('Arra');
+    await answers.Arra.resolve(['Arras']);
+    await type('Arras');
+    press('ArrowDown', 40);
+    press('Enter', 13);
+    await flushPromises();
+    expect(listbox().hasAttribute('hidden')).toBe(true);
+    await answers.Arras.resolve(['Arras']);
+    expect(listbox().hasAttribute('hidden')).toBe(true);
+    await type('Lil');
+    input.value = 'Arras';
+    input.dispatchEvent(new Event('input'));
+    // Before the suggestions for the new text are even asked for.
+    answers.Lil.reject();
+    await flushPromises();
+    expect(failures).toEqual([]);
+    await type('Tok');
+    await type('');
+    await answers.Tok.resolve(['Tokyo']);
+    expect(listbox().hasAttribute('hidden')).toBe(true);
+  });
 });
