@@ -1357,9 +1357,17 @@ export default class LocationsMap {
 
       this.updateContent();
     } else {
-      const results = this.autocompleteProvider?.getResults
-        ? await this.autocompleteProvider.getResults(searchValue)
-        : await this.getAutocompleteResults(searchValue);
+      let results: AutocompleteResult[];
+      try {
+        results = this.autocompleteProvider?.getResults
+          ? await this.autocompleteProvider.getResults(searchValue)
+          : await this.getAutocompleteResults(searchValue);
+      } catch (error) {
+        if (request === this.#requestVersion) {
+          this.dispatchEvent('searchFailed', { detail: { searchValue, error, isSuggestion: false } });
+        }
+        throw error;
+      }
       if (request !== this.#requestVersion) return;
 
       // Without locations near any of the places, the list and the map show it too, instead of the previous results.

@@ -268,8 +268,9 @@ export default class GooglePlacesAutocompleteProvider extends Autocomplete {
 
       this.suggestions = results;
       return results;
-    } catch (_error) {
+    } catch (error) {
       if (requestVersion === this.requestVersion) {
+        this.reportFailedSuggestions(error, query);
         this.resetSessionData();
         this.suggestions = [];
         return [];

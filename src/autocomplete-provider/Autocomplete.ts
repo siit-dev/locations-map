@@ -68,7 +68,8 @@ export default class Autocomplete implements AutocompleteProvider {
           if (this.knownResults) return this.knownResults;
           try {
             return (await this.resultLoader?.(query)) || [];
-          } catch (_error) {
+          } catch (error) {
+            this.reportFailedSuggestions(error, query);
             return [];
           }
         },
@@ -91,6 +92,10 @@ export default class Autocomplete implements AutocompleteProvider {
     });
 
     return this;
+  };
+
+  protected reportFailedSuggestions = (error: unknown, searchValue = ''): void => {
+    this.parent?.dispatchEvent('searchFailed', { detail: { searchValue, error, isSuggestion: true } });
   };
 
   getResults = async (query?: string): Promise<AutocompleteResult[]> => {

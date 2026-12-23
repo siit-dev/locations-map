@@ -320,3 +320,56 @@ it('closes the popup of the previous search, with or without the search by area'
     expect(map.selectedMarker).toBeNull();
   }
 });
+
+describe('a search that fails', () => {
+  const createFailingMap = async () => {
+    const failures: any[] = [];
+    const rejections: Record<string, () => Promise<void>> = {};
+    const search = (query: string) =>
+      new Promise<any[]>((_, reject) => {
+        rejections[query] = () => {
+          reject(new Error('Service down'));
+          return flushPromises();
+        };
+      });
+    const mounted = await createMap({
+      searchProvider: { search, searchZip: search, getAutocompleteData: () => [] },
+      autocompleteProvider: new Autocomplete({ debounce: 0, resultsList: { noResults: true } }),
+    });
+    mounted.container.addEventListener('searchFailed.locationsMap', ({ detail }) => {
+      const { searchValue, isSuggestion, error } = detail;
+      failures.push([searchValue, isSuggestion, (error as Error).message]);
+    });
+    return { ...mounted, failures, rejections };
+  };
+
+  it('is reported once, and rejects as before', async () => {
+    const { failures, ids, rejections, submit } = await createFailingMap();
+    const before = ids();
+    const result = submit('Lille').catch(error => error.message);
+    await rejections.Lille();
+
+    expect(await result).toBe('Service down');
+    expect(failures).toEqual([['Lille', false, 'Service down']]);
+    expect(ids()).toEqual(before);
+  });
+
+  it('is not reported when the client has moved on', async () => {
+    const { failures, rejections, submit } = await createFailingMap();
+    submit('Tokyo').catch(() => undefined);
+    submit('Lille').catch(() => undefined);
+    await rejections.Tokyo();
+    expect(failures).toEqual([]);
+  });
+
+  it('says when only the suggestions failed', async () => {
+    const { container, failures, rejections } = await createFailingMap();
+    const input = container.querySelector('input')!;
+    input.value = 'Lille';
+    input.dispatchEvent(new Event('input'));
+    await flushPromises();
+    await flushPromises();
+    await rejections.Lille();
+    expect(failures).toEqual([['Lille', true, 'Service down']]);
+  });
+});

@@ -529,6 +529,7 @@ There are multiple events dispatched by the location map:
 - `search.locationsMap` (cancelable) - when the search form is submitted, before starting the search
 - `updatingFromSearch.locationsMap` (cancelable) - when search is starting
 - `updatedFromSearch.locationsMap` after search has been done
+- `searchFailed.locationsMap` - when the search provider answered with an error, for example because its service is down. The list and the map keep the previous results, so display a message. The suggestions also dispatch it, with `isSuggestion: true` in its detail, and then count as empty
 - `geolocated.locationsMap` (cancelable) - after geolocation has been successful, unless the visitor has searched for a place in the meantime
 - `geolocationFailed.locationsMap` (cancelable) - when `geolocate()` was refused or isn't available. Cancel it to display your own message instead of the browser's alert. The automatic request of `geolocateOnStart` also dispatches it, with `isAutomatic: true` in its detail, but never alerts.
 - `revealLocation.locationsMap` (cancelable) - before the list scrolls to a location

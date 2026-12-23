@@ -282,9 +282,14 @@ it('suppresses an older response when requests resolve out of order', async () =
 it('turns loading and API errors into empty suggestions', async () => {
   const google = setupGoogle();
   google.fetchAutocompleteSuggestions.mockRejectedValueOnce(new Error('Places unavailable'));
-  const { config } = setupProvider();
+  const { config, provider } = setupProvider();
+  const dispatchEvent = jest.fn();
+  provider.setParent({ dispatchEvent } as any);
 
   await expect(config.data.src('Paris')).resolves.toEqual([]);
+  expect(dispatchEvent).toHaveBeenCalledWith('searchFailed', {
+    detail: { searchValue: 'Paris', error: new Error('Places unavailable'), isSuggestion: true },
+  });
 
   google.importLibrary.mockReset().mockRejectedValueOnce(new Error('Library unavailable'));
   const secondProvider = setupProvider();
