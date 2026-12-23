@@ -146,8 +146,18 @@ it('only sends the texts that the service accepts', async () => {
   expect(fetch).not.toHaveBeenCalled();
 
   await provider.search(' "Évreux"');
+  // Signs among the accented letters of Unicode, and a digit and letters that the service doesn't count.
+  await provider.search('×÷²Lyon');
+  await provider.search('北京Paris');
+  await provider.search('Œuilly');
   await provider.search('a'.repeat(300));
-  expect(getRequests(fetch).map(url => url.searchParams.get('q'))).toEqual(['Évreux"', 'a'.repeat(200)]);
+  expect(getRequests(fetch).map(url => url.searchParams.get('q'))).toEqual([
+    'Évreux"',
+    'Lyon',
+    'Paris',
+    'Œuilly',
+    'a'.repeat(200),
+  ]);
 });
 
 it('clears the previous results when nothing is found', async () => {

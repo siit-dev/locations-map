@@ -76,9 +76,9 @@ export default class FranceGovSearchProvider implements SearchProvider {
 
   protected searchAddresses = async (searchFor: string, type: string | null): Promise<SearchResult[]> => {
     // The service answers with an error to a text that is shorter than 3 characters or longer than 200, or that doesn't
-    // start with a letter or a number.
+    // start with a letter or a number. It only counts the letters of these scripts, and the digits from 0 to 9.
     const query = searchFor
-      .replace(/^[^\dA-Za-zÀ-ÿŒœ]+/, '')
+      .replace(/^[^\d\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}]+/u, '')
       .trim()
       .slice(0, 200);
     if (query.length < 3) {
