@@ -528,26 +528,59 @@ describe('suggestions that are still loading', () => {
     }
   });
 
-  it('are not even requested when the search starts while the client is typing', async () => {
-    const fetchAutocompleteSuggestions = jest.fn(() => Promise.reject(new Error('Service down')));
-    const library = { AutocompleteSessionToken: jest.fn(), AutocompleteSuggestion: { fetchAutocompleteSuggestions } };
-    (globalThis as any).google = { maps: { importLibrary: () => Promise.resolve(library) } };
-    const wait = () => new Promise(resolve => setTimeout(resolve, 40));
-    for (const Provider of [Autocomplete, GooglePlacesAutocompleteProvider]) {
-      const mounted = await createSlowMap({ autocompleteProvider: new Provider({ debounce: 20 }) });
-      await mounted.type('Tokyo');
-      await replacements['a search'](mounted);
-      await wait();
-      expect(mounted.requests).toHaveLength(1);
-      expect(fetchAutocompleteSuggestions).not.toHaveBeenCalled();
-      expect(mounted.failures).toEqual([]);
+  const select = (input: HTMLInputElement, value: Record<string, any>) =>
+    input.dispatchEvent(new CustomEvent('selection', { detail: { selection: { value } } }));
+  const pressEscape = (input: HTMLInputElement) =>
+    input.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { keyCode: 27 }));
 
-      // Typing again asks for suggestions at once.
-      await mounted.type('Arras');
-      await wait();
-      expect(mounted.requests.length + fetchAutocompleteSuggestions.mock.calls.length).toBe(2);
-    }
+  it('say nothing after the Escape key, which clears the text', async () => {
+    const { failures, input, isMessageOpen, requests, type } = await createSlowMap();
+    await type('Tokyo');
+    pressEscape(input);
+    await requests[0].reject('Service down');
+    expect(failures).toEqual([]);
+    expect(isMessageOpen()).toBe(false);
   });
+
+  it.each([
+    ...Object.entries(replacements),
+    ['the Escape key', async ({ input }: SlowMap) => void pressEscape(input)],
+    [
+      'a choice',
+      async ({ input }: SlowMap) => {
+        const place = { location: { lat: 1, lng: 1 }, fetchFields: () => Promise.resolve() };
+        select(input, { result: LILLE, prediction: { text: { text: 'Lille' }, toPlace: () => place } });
+      },
+    ],
+  ] as [string, (mounted: SlowMap) => Promise<void>][])(
+    'are not even requested when %s comes right after a key',
+    async (_name, replace) => {
+      const fetchAutocompleteSuggestions = jest.fn(() => Promise.reject(new Error('Service down')));
+      const library = { AutocompleteSessionToken: jest.fn(), AutocompleteSuggestion: { fetchAutocompleteSuggestions } };
+      (globalThis as any).google = { maps: { importLibrary: () => Promise.resolve(library) } };
+      const wait = () => new Promise(resolve => setTimeout(resolve, 60));
+      for (const Provider of [Autocomplete, GooglePlacesAutocompleteProvider]) {
+        const mounted = await createSlowMap({ autocompleteProvider: new Provider({ debounce: 30 }) });
+        const count = () => mounted.requests.length + fetchAutocompleteSuggestions.mock.calls.length;
+        fetchAutocompleteSuggestions.mockClear();
+        await mounted.type('Tokyo');
+        await replace(mounted);
+        const before = count();
+        await wait();
+        expect(count()).toBe(before);
+        expect(mounted.failures).toEqual([]);
+
+        // The client types again, or the page opens the suggestions itself.
+        await mounted.type('Arras');
+        await wait();
+        expect(count()).toBe(before + 1);
+        mounted.map.clearUserAddress();
+        (mounted.map as any).autocompleteProvider.autocomplete.start('Arras');
+        await flushPromises();
+        expect(count()).toBe(before + 2);
+      }
+    },
+  );
 
   it('still report a failure for a text typed after the search', async () => {
     const mounted = await createSlowMap();

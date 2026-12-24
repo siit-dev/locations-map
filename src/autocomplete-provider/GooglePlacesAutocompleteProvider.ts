@@ -113,6 +113,8 @@ export default class GooglePlacesAutocompleteProvider extends Autocomplete {
       selector: () => this.input,
     });
 
+    this.allowStart();
+
     const onSelection = (event: Event) => {
       const { selection, event: original } = (
         event as CustomEvent<{
@@ -132,7 +134,7 @@ export default class GooglePlacesAutocompleteProvider extends Autocomplete {
     const onInput = () => {
       // An edit supersedes a selection immediately, before the next debounced request.
       this.requestVersion++;
-      this.allowRequests();
+      this.isCancelled = false;
       this.autocomplete.close?.();
       if (!input.value.trim()) {
         this.resetSession();
@@ -142,13 +144,13 @@ export default class GooglePlacesAutocompleteProvider extends Autocomplete {
       // Tab and pointer selection can move focus while Details is still loading.
       if (this.pendingSelection !== this.requestVersion) this.resetSession();
     };
-    const resetOnFormReset = () => this.resetSession();
+    const resetOnFormReset = () => this.cancelPending();
     // Enter submits the form to the geocoder fallback without blurring the input, so blur alone misses it.
     const resetOnFormSubmit = () => {
       this.autocomplete.close?.();
-      this.resetSession();
+      this.cancelPending();
     };
-    const resetOnClear = () => this.resetSession();
+    const resetOnClear = () => this.cancelPending();
     const hideAttribution = () => {
       this.autocomplete.cursor = -1;
       this.removeAttribution();
@@ -176,7 +178,7 @@ export default class GooglePlacesAutocompleteProvider extends Autocomplete {
 
   cancelPending = (): void => {
     this.resetSession();
-    this.ignoreDebounced();
+    this.isCancelled = true;
   };
 
   private composeResultsListElement =
@@ -237,7 +239,7 @@ export default class GooglePlacesAutocompleteProvider extends Autocomplete {
   };
 
   private getSuggestions = async (query: string): Promise<GooglePlacesPredictionItem[]> => {
-    if (this.isCancelled()) return this.noAnswer();
+    if (this.isCancelled) return this.noAnswer();
     if (!query.trim()) {
       this.resetSession();
       return [];
@@ -291,9 +293,9 @@ export default class GooglePlacesAutocompleteProvider extends Autocomplete {
     onSelect: (selected: SearchResult) => any | void,
     searchByArea: boolean,
   ): Promise<void> => {
-    const selectionVersion = ++this.requestVersion;
+    this.cancelPending();
+    const selectionVersion = this.requestVersion;
     this.pendingSelection = selectionVersion;
-    this.resetSessionData();
 
     try {
       const place = prediction.toPlace();
