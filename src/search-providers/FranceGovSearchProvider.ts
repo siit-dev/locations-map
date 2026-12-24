@@ -76,11 +76,18 @@ export default class FranceGovSearchProvider implements SearchProvider {
 
   protected searchAddresses = async (searchFor: string, type: string | null): Promise<SearchResult[]> => {
     // The service answers with an error to a text that is shorter than 3 characters or longer than 200, or that doesn't
-    // start with a letter or a number. It only counts the letters of these scripts, and the digits from 0 to 9.
+    // start with a letter or a number. It only counts modern letters that have a capital and a small form, and not
+    // emoji or many other signs, so everything else is left out before the text is measured.
     const query = searchFor
-      .replace(/^[^\d\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}]+/u, '')
-      .trim()
-      .slice(0, 200);
+      .replace(/\p{No}/gu, ' ')
+      .normalize('NFKC')
+      .replace(/[\p{M}\p{Cf}]/gu, '')
+      // Latin, Greek and Cyrillic.
+      .replace(/[^\x20-\x7E’\u00C0-\u052F\u1E00-\u1FFF]|[^\x20-\x7E’\p{Changes_When_Casemapped}]/gu, ' ')
+      .replace(/^[^\d\p{Changes_When_Casemapped}]+/u, '')
+      // It writes some letters as two, for example "œ", and then counts both.
+      .slice(0, 190)
+      .trim();
     if (query.length < 3) {
       this.results = [];
       return [];

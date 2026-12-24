@@ -142,6 +142,10 @@ it('only sends the texts that the service accepts', async () => {
 
   await expect(provider.search(' Eu ')).resolves.toEqual([]);
   await expect(provider.search('...')).resolves.toEqual([]);
+  // The service doesn't count the emoji and the signs.
+  for (const text of ['a😀', 'ab😀', 'ab☎', 'ab\u0301', 'ab\ud83d', '北京', 'ᎠᎡᎢ']) {
+    await expect(provider.search(text)).resolves.toEqual([]);
+  }
   expect(provider.getAutocompleteData()).toEqual([]);
   expect(fetch).not.toHaveBeenCalled();
 
@@ -150,13 +154,21 @@ it('only sends the texts that the service accepts', async () => {
   await provider.search('×÷²Lyon');
   await provider.search('北京Paris');
   await provider.search('Œuilly');
+  await provider.search('҂Lyon😀');
+  await provider.search('Ly\u200bon 1ᵉʳ, n°2');
+  await provider.search('L’E\u0301glise');
+  await provider.search('😀'.repeat(150) + 'Lyon' + '😀'.repeat(150));
   await provider.search('a'.repeat(300));
   expect(getRequests(fetch).map(url => url.searchParams.get('q'))).toEqual([
     'Évreux"',
     'Lyon',
     'Paris',
     'Œuilly',
-    'a'.repeat(200),
+    'Lyon',
+    'Lyon 1er, n 2',
+    'L’Église',
+    'Lyon',
+    'a'.repeat(190),
   ]);
 });
 
