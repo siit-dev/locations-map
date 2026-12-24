@@ -143,7 +143,7 @@ it('only sends the texts that the service accepts', async () => {
   await expect(provider.search(' Eu ')).resolves.toEqual([]);
   await expect(provider.search('...')).resolves.toEqual([]);
   // The service doesn't count the emoji and the signs.
-  for (const text of ['a😀', 'ab😀', 'a😀b', 'ab☎', 'ab\u0301', 'ab\u0345', 'a™b', 'ab\ud83d', '北京', 'ᎠᎡᎢ']) {
+  for (const text of ['a😀', 'ab😀', 'a😀b', 'ab☎', 'ab\u0301', 'ab\u0345', 'a™b', 'a…', 'ab\ud83d', '北京', 'ᎠᎡᎢ']) {
     await expect(provider.search(text)).resolves.toEqual([]);
   }
   expect(provider.getAutocompleteData()).toEqual([]);

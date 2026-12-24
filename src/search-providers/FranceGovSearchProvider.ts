@@ -79,12 +79,12 @@ export default class FranceGovSearchProvider implements SearchProvider {
     // start with a letter or a number. It only counts modern letters that have a capital and a small form, and not
     // emoji or many other signs, so everything else is left out before the text is measured.
     const query = searchFor
-      // Before the normalization, which writes some signs as letters, for example "™".
+      // Before the normalization, which writes some signs as several characters, for example "™" and "…".
       .replace(/(?![\x20-\x7E])[\p{No}\p{S}]/gu, '')
+      // Other punctuation still separates words.
+      .replace(/(?![\x20-\x7E’])[\p{P}\p{Z}\p{Cc}]/gu, ' ')
       .normalize('NFKC')
       .replace(/\p{M}/gu, '')
-      // The punctuation of other keyboards still separates words.
-      .replace(/(?![\x20-\x7E’])[\p{P}\p{Z}\p{Cc}]/gu, ' ')
       // Latin, Greek and Cyrillic.
       .replace(/[^\x20-\x7E’\u00C0-\u052F\u1E00-\u1FFF]|[^\x20-\x7E’\p{Changes_When_Casemapped}]/gu, '')
       .replace(/^[^\d\p{Changes_When_Casemapped}]+/u, '')
