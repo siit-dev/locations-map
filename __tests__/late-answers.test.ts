@@ -3,7 +3,7 @@ jest.mock('leaflet/dist/images/marker-icon.png', () => 'marker-icon');
 jest.mock('leaflet/dist/images/marker-icon-2x.png', () => 'marker-icon-2x');
 jest.mock('leaflet/dist/images/marker-shadow.png', () => 'marker-shadow');
 
-import { Autocomplete, GoogleMapsGeocoderProvider, LocationsMap } from '../src';
+import { Autocomplete, GoogleMapsGeocoderProvider, GooglePlacesAutocompleteProvider, LocationsMap } from '../src';
 
 // The geocoder and the browser answer when the test says so, in any order.
 const flushPromises = () => new Promise<void>(resolve => setTimeout(resolve, 0));
@@ -451,5 +451,179 @@ describe('a search that fails', () => {
     await type('');
     await answers.Tok.resolve(['Tokyo']);
     expect(listbox().hasAttribute('hidden')).toBe(true);
+  });
+});
+
+describe('suggestions that are still loading', () => {
+  const createSlowMap = async (settings: Record<string, any> = {}) => {
+    const requests: Record<'resolve' | 'reject', (value: any) => Promise<void>>[] = [];
+    let results: any[] = [];
+    const search = () =>
+      new Promise<any[]>((resolve, reject) =>
+        requests.push({
+          resolve: places => {
+            results = places;
+            resolve(places);
+            return flushPromises();
+          },
+          reject: message => {
+            reject(new Error(message));
+            return flushPromises();
+          },
+        }),
+      );
+    const mounted = await createMap({
+      searchProvider: {
+        search,
+        searchZip: search,
+        getAutocompleteData: () => results.map(result => ({ title: result.name, result })),
+      },
+      autocompleteProvider: new Autocomplete({ debounce: 0, resultsList: { noResults: true } }),
+      ...settings,
+    });
+    const failures: unknown[] = [];
+    mounted.container.addEventListener('searchFailed.locationsMap', ({ detail }) => {
+      failures.push(detail.searchValue);
+    });
+    const input = mounted.container.querySelector('input')!;
+    const type = async (value: string) => {
+      input.value = value;
+      input.dispatchEvent(new Event('input'));
+      await flushPromises();
+      await flushPromises();
+    };
+    return { ...mounted, failures, input, requests, type };
+  };
+  type SlowMap = Awaited<ReturnType<typeof createSlowMap>>;
+
+  const replacements: Record<string, (mounted: SlowMap) => Promise<void>> = {
+    'a search': async ({ container, requests }) => {
+      container.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+      await requests[requests.length - 1].resolve([LILLE]);
+    },
+    'a reset': async ({ container }) => container.querySelector('form')!.reset(),
+    'a reset that the page handles itself': async ({ container }) => {
+      container.addEventListener('searchReset.locationsMap', event => event.preventDefault());
+      container.querySelector('form')!.reset();
+    },
+    'a position': async ({ map }) => {
+      const givePosition = mockPosition();
+      const position = map.geolocate();
+      givePosition();
+      await position;
+    },
+  };
+
+  it.each(Object.keys(replacements))('say nothing after %s', async name => {
+    for (const answer of ['reject', 'resolve'] as const) {
+      const mounted = await createSlowMap();
+      await mounted.type('Tokyo');
+      expect(mounted.requests).toHaveLength(1);
+      await replacements[name](mounted);
+
+      await mounted.requests[0][answer](answer === 'resolve' ? [TOKYO] : 'Service down');
+
+      expect(mounted.failures).toEqual([]);
+      expect(mounted.isMessageOpen()).toBe(false);
+    }
+  });
+
+  it('are not even requested when the search starts while the client is typing', async () => {
+    const fetchAutocompleteSuggestions = jest.fn(() => Promise.reject(new Error('Service down')));
+    const library = { AutocompleteSessionToken: jest.fn(), AutocompleteSuggestion: { fetchAutocompleteSuggestions } };
+    (globalThis as any).google = { maps: { importLibrary: () => Promise.resolve(library) } };
+    const wait = () => new Promise(resolve => setTimeout(resolve, 40));
+    for (const Provider of [Autocomplete, GooglePlacesAutocompleteProvider]) {
+      const mounted = await createSlowMap({ autocompleteProvider: new Provider({ debounce: 20 }) });
+      await mounted.type('Tokyo');
+      await replacements['a search'](mounted);
+      await wait();
+      expect(mounted.requests).toHaveLength(1);
+      expect(fetchAutocompleteSuggestions).not.toHaveBeenCalled();
+      expect(mounted.failures).toEqual([]);
+
+      // Typing again asks for suggestions at once.
+      await mounted.type('Arras');
+      await wait();
+      expect(mounted.requests.length + fetchAutocompleteSuggestions.mock.calls.length).toBe(2);
+    }
+  });
+
+  it('still report a failure for a text typed after the search', async () => {
+    const mounted = await createSlowMap();
+    await mounted.type('Tokyo');
+    await replacements['a search'](mounted);
+    await mounted.type('Arras');
+    await mounted.requests[2].reject('Service down');
+    expect(mounted.failures).toEqual(['Arras']);
+  });
+
+  describe('from Google Places', () => {
+    const createGoogleMap = async () => {
+      const details: Record<'resolve' | 'reject', (value?: any) => void>[] = [];
+      const suggestions: Record<'resolve' | 'reject', (value?: any) => void>[] = [];
+      const defer = (list: typeof details) => () =>
+        new Promise<any>((resolve, reject) => list.push({ resolve, reject }));
+      const place = {
+        location: { lat: LILLE.latitude, lng: LILLE.longitude },
+        formattedAddress: 'Lille',
+        fetchFields: defer(details),
+      };
+      const library = {
+        AutocompleteSessionToken: jest.fn(),
+        AutocompleteSuggestion: { fetchAutocompleteSuggestions: defer(suggestions) },
+      };
+      (globalThis as any).google = { maps: { importLibrary: () => Promise.resolve(library) } };
+      const mounted = await createSlowMap({
+        autocompleteProvider: new GooglePlacesAutocompleteProvider({ debounce: 0, resultsList: { noResults: true } }),
+      });
+      const choose = async () => {
+        await mounted.type('Lil');
+        suggestions[0].resolve({
+          suggestions: [{ placePrediction: { text: { text: 'Lille' }, toPlace: () => place } }],
+        });
+        await flushPromises();
+        [40, 13].forEach(keyCode =>
+          mounted.input.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { keyCode })),
+        );
+        expect(details).toHaveLength(1);
+      };
+      return { ...mounted, choose, details, suggestions };
+    };
+
+    it.each(Object.keys(replacements))('say nothing after %s', async name => {
+      for (const answer of ['reject', 'resolve'] as const) {
+        const mounted = await createGoogleMap();
+        await mounted.type('Tokyo');
+        expect(mounted.suggestions).toHaveLength(1);
+        await replacements[name](mounted);
+        mounted.suggestions[0][answer](answer === 'resolve' ? { suggestions: [] } : new Error('Service down'));
+        await flushPromises();
+        expect(mounted.failures).toEqual([]);
+        expect(mounted.isMessageOpen()).toBe(false);
+      }
+    });
+
+    it.each(Object.keys(replacements))('forget the chosen place after %s', async name => {
+      for (const answer of ['reject', 'resolve'] as const) {
+        const mounted = await createGoogleMap();
+        await mounted.choose();
+        await replacements[name](mounted);
+        const updated = jest.fn();
+        mounted.container.addEventListener('updatedFromSearch.locationsMap', updated);
+        mounted.details[0][answer](new Error('Service down'));
+        await flushPromises();
+        expect(mounted.failures).toEqual([]);
+        expect(updated).not.toHaveBeenCalled();
+      }
+    });
+
+    it('report the details of a chosen place that nothing replaced', async () => {
+      const { choose, details, failures } = await createGoogleMap();
+      await choose();
+      details[0].reject(new Error('Service down'));
+      await flushPromises();
+      expect(failures).toEqual(['Lille']);
+    });
   });
 });

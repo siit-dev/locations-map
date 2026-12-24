@@ -175,12 +175,14 @@ it('starts a fresh session on re-setup and drops the previous session’s in-fli
   google.fetchAutocompleteSuggestions.mockImplementationOnce(() => new Promise(resolve => pending.push(resolve)));
   const { config: firstConfig, input, provider } = setupProvider();
 
-  const inFlight = firstConfig.data.src('Par');
+  const answered = jest.fn();
+  void firstConfig.data.src('Par').then(answered);
   await flushPromises();
   provider.setup({ getResults: jest.fn(), input, onSelect: jest.fn() });
   pending[0]({ suggestions: [{ placePrediction: makePrediction('Paris') }] });
 
-  await expect(inFlight).resolves.toEqual([]);
+  await flushPromises();
+  expect(answered).not.toHaveBeenCalled();
   const secondConfig = autoCompleteMock.mock.calls[autoCompleteMock.mock.calls.length - 1][0];
   await secondConfig.data.src('Lyon');
   expect(google.SessionToken).toHaveBeenCalledTimes(2);
@@ -268,15 +270,17 @@ it('suppresses an older response when requests resolve out of order', async () =
   });
   const { config } = setupProvider();
 
-  const oldRequest = config.data.src('old');
+  const answered = jest.fn();
+  void config.data.src('old').then(answered);
   await flushPromises();
   const newRequest = config.data.src('new');
   await flushPromises();
   deferred.new.resolve({ suggestions: [{ placePrediction: makePrediction('New') }] });
   await expect(newRequest).resolves.toEqual(expect.arrayContaining([expect.objectContaining({ title: 'New' })]));
   deferred.old.resolve({ suggestions: [{ placePrediction: makePrediction('Old') }] });
-  await expect(oldRequest).resolves.toEqual(expect.arrayContaining([expect.objectContaining({ title: 'New' })]));
-  expect(await oldRequest).not.toEqual(expect.arrayContaining([expect.objectContaining({ title: 'Old' })]));
+  await flushPromises();
+  // autoComplete.js would print the list again, and take a chosen suggestion away.
+  expect(answered).not.toHaveBeenCalled();
 });
 
 it('turns loading and API errors into empty suggestions', async () => {

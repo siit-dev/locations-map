@@ -854,6 +854,8 @@ export default class LocationsMap {
     });
 
     this.searchForm.addEventListener('reset', e => {
+      // The text is gone, also when the page handles the rest itself.
+      this.autocompleteProvider?.cancelPending?.();
       if (this.dispatchEvent('searchReset')) {
         this.clearUserAddress();
       }
@@ -1230,10 +1232,18 @@ export default class LocationsMap {
   };
 
   /**
+   * Replace everything that is still loading: the search, the position, the suggestions and the chosen suggestion.
+   */
+  #startRequest = (): number => {
+    this.autocompleteProvider?.cancelPending?.();
+    return ++this.#requestVersion;
+  };
+
+  /**
    * trigger geolocation
    */
   geolocate = (): Promise<GeolocationPosition> => {
-    const request = ++this.#requestVersion;
+    const request = this.#startRequest();
     return new Promise((resolve, reject) => {
       if (navigator.geolocation) {
         navigator.geolocation.getCurrentPosition(
@@ -1337,7 +1347,7 @@ export default class LocationsMap {
    */
   doSearch = async () => {
     const searchValue = this.searchInput ? this.searchInput.value : '';
-    const request = ++this.#requestVersion;
+    const request = this.#startRequest();
     this.#isNothingFound = false;
 
     if (!searchValue.trim().length && this.settings.searchByArea) {
@@ -1439,7 +1449,7 @@ export default class LocationsMap {
     }
 
     if (this.hasClientAddress) this.#revealedId = null;
-    this.#requestVersion++;
+    this.#startRequest();
     this.#isNothingFound = false;
     this.#searchResult = null;
     this.#isMapFollowingResults = false;

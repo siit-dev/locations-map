@@ -41,6 +41,7 @@ export default class Autocomplete implements AutocompleteProvider {
   protected resultLoader?: AutocompleteSetupSettings['getResults'];
   protected knownResults?: AutocompleteResult[];
   private suggestionsRequest = 0;
+  private cancelledUntil = 0;
 
   constructor(settings: Partial<AutoCompleteConfig> = {}) {
     this.settings = {
@@ -67,6 +68,7 @@ export default class Autocomplete implements AutocompleteProvider {
       data: {
         src: async (query?: string) => {
           if (this.knownResults) return this.knownResults;
+          if (this.isCancelled()) return this.noAnswer();
           const request = ++this.suggestionsRequest;
           let suggestions: AutocompleteResult[] = [];
           let failure: { error: unknown } | undefined;
@@ -75,9 +77,7 @@ export default class Autocomplete implements AutocompleteProvider {
           } catch (error) {
             failure = { error };
           }
-          // Nobody waits for this answer anymore. autoComplete.js prints the list again for every answer it gets, which
-          // would take a chosen suggestion away or open the closed list, so it gets none.
-          if (request !== this.suggestionsRequest) return new Promise<never>(() => undefined);
+          if (request !== this.suggestionsRequest) return this.noAnswer();
           if (failure) this.reportFailure(failure.error, query, true);
           return suggestions;
         },
@@ -89,7 +89,10 @@ export default class Autocomplete implements AutocompleteProvider {
     });
 
     // Another text, also one too short for suggestions, ends the search for the ones before, and so does a choice.
-    this.input.addEventListener('input', () => this.suggestionsRequest++);
+    this.input.addEventListener('input', () => {
+      this.suggestionsRequest++;
+      this.allowRequests();
+    });
     this.input.addEventListener('selection', () => this.suggestionsRequest++);
 
     // autoComplete.js keeps its selection when the suggestions close or change. Enter or Tab would then apply a
@@ -118,9 +121,35 @@ export default class Autocomplete implements AutocompleteProvider {
   start = (query?: string, results?: AutocompleteResult[]): void => {
     // autoComplete.js asks for the results at once, before this method returns.
     this.knownResults = results;
+    if (!results) this.allowRequests();
     this.autocomplete?.start?.(query);
     this.knownResults = undefined;
   };
+
+  cancelPending = (): void => {
+    this.suggestionsRequest++;
+    this.ignoreDebounced();
+  };
+
+  /**
+   * autoComplete.js asks for the suggestions some time after the last key, so also after a search that started in the
+   * meantime. Its timer can be a little late.
+   */
+  protected ignoreDebounced = (): void => {
+    this.cancelledUntil = Date.now() + (this.settings.debounce || 0) + 50;
+  };
+
+  protected allowRequests = (): void => {
+    this.cancelledUntil = 0;
+  };
+
+  protected isCancelled = (): boolean => Date.now() < this.cancelledUntil;
+
+  /**
+   * Nobody waits for the answer to an outdated request. autoComplete.js prints the list again for every answer it gets,
+   * which would take a chosen suggestion away, open the closed list or say that nothing was found, so it gets none.
+   */
+  protected noAnswer = (): Promise<never> => new Promise<never>(() => undefined);
 
   closeNoResults = (): void => {
     if (this.autocomplete?.feedback?.results?.length === 0) this.autocomplete.close();

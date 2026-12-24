@@ -132,6 +132,7 @@ export default class GooglePlacesAutocompleteProvider extends Autocomplete {
     const onInput = () => {
       // An edit supersedes a selection immediately, before the next debounced request.
       this.requestVersion++;
+      this.allowRequests();
       this.autocomplete.close?.();
       if (!input.value.trim()) {
         this.resetSession();
@@ -171,6 +172,11 @@ export default class GooglePlacesAutocompleteProvider extends Autocomplete {
     };
 
     return this;
+  };
+
+  cancelPending = (): void => {
+    this.resetSession();
+    this.ignoreDebounced();
   };
 
   private composeResultsListElement =
@@ -231,6 +237,7 @@ export default class GooglePlacesAutocompleteProvider extends Autocomplete {
   };
 
   private getSuggestions = async (query: string): Promise<GooglePlacesPredictionItem[]> => {
+    if (this.isCancelled()) return this.noAnswer();
     if (!query.trim()) {
       this.resetSession();
       return [];
@@ -242,7 +249,7 @@ export default class GooglePlacesAutocompleteProvider extends Autocomplete {
     try {
       const places = await this.loadPlacesLibrary();
       if (requestVersion !== this.requestVersion) {
-        return this.suggestions;
+        return this.noAnswer();
       }
 
       this.sessionToken ||= new places.AutocompleteSessionToken();
@@ -254,7 +261,7 @@ export default class GooglePlacesAutocompleteProvider extends Autocomplete {
       });
 
       if (requestVersion !== this.requestVersion) {
-        return this.suggestions;
+        return this.noAnswer();
       }
 
       const results = (response.suggestions || [])
@@ -275,7 +282,7 @@ export default class GooglePlacesAutocompleteProvider extends Autocomplete {
         this.suggestions = [];
         return [];
       }
-      return this.suggestions;
+      return this.noAnswer();
     }
   };
 
