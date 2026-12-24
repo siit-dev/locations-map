@@ -465,7 +465,7 @@ You can setup autocomplete for the search input field by using the `autocomplete
 
 The library contains a default `Autocomplete` class, using [`@tarekraafat/autocomplete.js`](https://tarekraafat.github.io/autoComplete.js/), but you can create your own autocomplete provider by implementing the `AutocompleteProvider` typescript interface.
 
-When a search finds no location, the optional `start(query, results)` of the provider can say so, and the optional `closeNoResults()` removes that message if some are loaded later. The optional `cancelPending()` is called when a search, a reset or `geolocate()` replaces the suggestions or the choice that are still loading: don't apply them, or report their errors, after it.
+When a search finds no location, the optional `start(query, results)` of the provider can say so, and the optional `closeNoResults()` removes that message if some are loaded later. The optional `cancelPending()` is called when a search, a reset or `geolocate()` replaces the suggestions and the choice: close the list, and don't apply what is still loading, or report its errors, after it.
 
 ```javascript
 new LocationsMap(container, {

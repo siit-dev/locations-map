@@ -552,6 +552,28 @@ describe('suggestions that are still loading', () => {
     }
   });
 
+  it('close with a reset, also one that answers the failure of newer suggestions', async () => {
+    const { container, input, isMessageOpen, requests, type } = await createSlowMap();
+    container.addEventListener('searchFailed.locationsMap', () => container.querySelector('form')!.reset());
+    await type('Lil');
+    await requests[0].resolve([LILLE]);
+    expect(isMessageOpen()).toBe(true);
+    await type('Lill');
+    await requests[1].reject('Service down');
+    expect(input.value).toBe('');
+    expect(isMessageOpen()).toBe(false);
+  });
+
+  it('go on loading when the message for no results is selected', async () => {
+    const { failures, input, requests, type } = await createSlowMap();
+    await type('Nowhere');
+    await requests[0].resolve([]);
+    await type('Lille');
+    input.dispatchEvent(new CustomEvent('selection', { detail: { selection: { value: undefined } } }));
+    await requests[1].reject('Service down');
+    expect(failures).toEqual(['Lille']);
+  });
+
   it('do not keep a submitted search alive after a reset that the page handles itself', async () => {
     const { container, failures, input, map, requests } = await createSlowMap();
     container.addEventListener('searchReset.locationsMap', event => event.preventDefault());

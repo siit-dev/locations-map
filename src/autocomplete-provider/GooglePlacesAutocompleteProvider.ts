@@ -147,7 +147,6 @@ export default class GooglePlacesAutocompleteProvider extends Autocomplete {
     const resetOnFormReset = () => this.cancelPending();
     // Enter submits the form to the geocoder fallback without blurring the input, so blur alone misses it.
     const resetOnFormSubmit = () => {
-      this.autocomplete.close?.();
       this.cancelPending();
     };
     const resetOnClear = () => this.cancelPending();
@@ -179,6 +178,7 @@ export default class GooglePlacesAutocompleteProvider extends Autocomplete {
   cancelPending = (): void => {
     this.resetSession();
     this.isCancelled = true;
+    this.autocomplete?.close?.();
   };
 
   private composeResultsListElement =

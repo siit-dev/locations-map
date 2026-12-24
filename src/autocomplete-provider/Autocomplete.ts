@@ -100,7 +100,7 @@ export default class Autocomplete implements AutocompleteProvider {
       this.suggestionsRequest++;
       this.isCancelled = false;
     });
-    ['selection', 'clear'].forEach(type => this.input?.addEventListener(type, () => this.cancelPending()));
+    this.input.addEventListener('clear', () => this.cancelPending());
 
     // autoComplete.js keeps its selection when the suggestions close or change. Enter or Tab would then apply a
     // suggestion which isn't selected anymore, or not even visible.
@@ -108,9 +108,11 @@ export default class Autocomplete implements AutocompleteProvider {
     this.input.addEventListener('results', () => input?.setAttribute('aria-activedescendant', ''));
 
     this.input.addEventListener('selection', event => {
-      // The message that nothing was found can be an item of the list too.
+      // The message that nothing was found can be an item of the list too, but not a choice.
       const { value } = event.detail.selection;
-      if (value) onSelect(value.result);
+      if (!value) return;
+      this.cancelPending();
+      onSelect(value.result);
     });
 
     return this;
@@ -139,6 +141,7 @@ export default class Autocomplete implements AutocompleteProvider {
   cancelPending = (): void => {
     this.suggestionsRequest++;
     this.isCancelled = true;
+    this.autocomplete?.close?.();
   };
 
   /** The page can open the suggestions itself, for example when the field gets the focus. */
