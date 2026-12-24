@@ -143,7 +143,7 @@ it('only sends the texts that the service accepts', async () => {
   await expect(provider.search(' Eu ')).resolves.toEqual([]);
   await expect(provider.search('...')).resolves.toEqual([]);
   // The service doesn't count the emoji and the signs.
-  for (const text of ['a😀', 'ab😀', 'a😀b', 'ab☎', 'ab\u0301', 'ab\ud83d', '北京', 'ᎠᎡᎢ']) {
+  for (const text of ['a😀', 'ab😀', 'a😀b', 'ab☎', 'ab\u0301', 'ab\u0345', 'a™b', 'ab\ud83d', '北京', 'ᎠᎡᎢ']) {
     await expect(provider.search(text)).resolves.toEqual([]);
   }
   expect(provider.getAutocompleteData()).toEqual([]);
@@ -155,7 +155,7 @@ it('only sends the texts that the service accepts', async () => {
   await provider.search('北京Paris');
   await provider.search('Œuilly');
   await provider.search('҂Lyon😀');
-  await provider.search('Ly\u200bo😀n 1ᵉʳ, n°2');
+  await provider.search('Ly\u200bo😀n™ 1ᵉʳ, n°2 + $3');
   await provider.search('Lyon—Paris\u00a0«\u00a0Gare\u00a0»');
   await provider.search('L’E\u0301glise');
   await provider.search('😀'.repeat(150) + 'Lyon' + '😀'.repeat(150));
@@ -166,7 +166,7 @@ it('only sends the texts that the service accepts', async () => {
     'Paris',
     'Œuilly',
     'Lyon',
-    'Lyon 1er, n2',
+    'Lyon 1er, n2 + $3',
     'Lyon Paris   Gare',
     'L’Église',
     'Lyon',
