@@ -54,7 +54,14 @@ const setupProvider = (options: Record<string, any> = {}) => {
   provider.setup({ getResults: jest.fn(), input, onSelect });
   const config = autoCompleteMock.mock.calls[autoCompleteMock.mock.calls.length - 1][0];
 
-  return { config, form, input, onSelect, provider };
+  /** Type a text, and let autoComplete.js ask for its suggestions. */
+  const type = (text: string) => {
+    input.value = text;
+    input.dispatchEvent(new Event('input'));
+    return config.data.src(text);
+  };
+
+  return { config, form, input, onSelect, provider, type };
 };
 
 const flushPromises = async () => {
@@ -134,7 +141,7 @@ it('maps place predictions for the UI and keeps empty responses empty', async ()
 
 it('reuses one session token while typing and rotates it after clear, reset, and blur', async () => {
   const google = setupGoogle();
-  const { config, form, input } = setupProvider();
+  const { config, form, input, type } = setupProvider();
 
   await config.data.src('Par');
   await config.data.src('Paris');
@@ -149,7 +156,7 @@ it('reuses one session token while typing and rotates it after clear, reset, and
   expect(google.SessionToken).toHaveBeenCalledTimes(2);
 
   form.dispatchEvent(new Event('reset'));
-  await config.data.src('Nice');
+  await type('Nice');
   expect(google.SessionToken).toHaveBeenCalledTimes(3);
 
   input.dispatchEvent(new Event('blur'));
@@ -159,12 +166,12 @@ it('reuses one session token while typing and rotates it after clear, reset, and
 
 it('rotates the session when Enter submits the form to the geocoder fallback', async () => {
   const google = setupGoogle();
-  const { config, form } = setupProvider();
+  const { form, type } = setupProvider();
   form.addEventListener('submit', event => event.preventDefault());
 
-  await config.data.src('Par');
+  await type('Par');
   form.dispatchEvent(new Event('submit', { cancelable: true }));
-  await config.data.src('Paris');
+  await type('Paris');
 
   expect(google.SessionToken).toHaveBeenCalledTimes(2);
 });
@@ -175,12 +182,14 @@ it('starts a fresh session on re-setup and drops the previous session’s in-fli
   google.fetchAutocompleteSuggestions.mockImplementationOnce(() => new Promise(resolve => pending.push(resolve)));
   const { config: firstConfig, input, provider } = setupProvider();
 
-  const inFlight = firstConfig.data.src('Par');
+  const answered = jest.fn();
+  void firstConfig.data.src('Par').then(answered);
   await flushPromises();
   provider.setup({ getResults: jest.fn(), input, onSelect: jest.fn() });
   pending[0]({ suggestions: [{ placePrediction: makePrediction('Paris') }] });
 
-  await expect(inFlight).resolves.toEqual([]);
+  await flushPromises();
+  expect(answered).not.toHaveBeenCalled();
   const secondConfig = autoCompleteMock.mock.calls[autoCompleteMock.mock.calls.length - 1][0];
   await secondConfig.data.src('Lyon');
   expect(google.SessionToken).toHaveBeenCalledTimes(2);
@@ -191,11 +200,11 @@ it('starts a fresh session on re-setup and drops the previous session’s in-fli
 
 it('rotates the session when autoComplete.js emits clear for Escape', async () => {
   const google = setupGoogle();
-  const { config, input } = setupProvider();
+  const { input, type } = setupProvider();
 
-  await config.data.src('Par');
+  await type('Par');
   input.dispatchEvent(new Event('clear'));
-  await config.data.src('Paris');
+  await type('Paris');
 
   expect(google.SessionToken).toHaveBeenCalledTimes(2);
 });
@@ -268,23 +277,30 @@ it('suppresses an older response when requests resolve out of order', async () =
   });
   const { config } = setupProvider();
 
-  const oldRequest = config.data.src('old');
+  const answered = jest.fn();
+  void config.data.src('old').then(answered);
   await flushPromises();
   const newRequest = config.data.src('new');
   await flushPromises();
   deferred.new.resolve({ suggestions: [{ placePrediction: makePrediction('New') }] });
   await expect(newRequest).resolves.toEqual(expect.arrayContaining([expect.objectContaining({ title: 'New' })]));
   deferred.old.resolve({ suggestions: [{ placePrediction: makePrediction('Old') }] });
-  await expect(oldRequest).resolves.toEqual(expect.arrayContaining([expect.objectContaining({ title: 'New' })]));
-  expect(await oldRequest).not.toEqual(expect.arrayContaining([expect.objectContaining({ title: 'Old' })]));
+  await flushPromises();
+  // autoComplete.js would print the list again, and take a chosen suggestion away.
+  expect(answered).not.toHaveBeenCalled();
 });
 
 it('turns loading and API errors into empty suggestions', async () => {
   const google = setupGoogle();
   google.fetchAutocompleteSuggestions.mockRejectedValueOnce(new Error('Places unavailable'));
-  const { config } = setupProvider();
+  const { config, provider } = setupProvider();
+  const dispatchEvent = jest.fn();
+  provider.setParent({ dispatchEvent } as any);
 
   await expect(config.data.src('Paris')).resolves.toEqual([]);
+  expect(dispatchEvent).toHaveBeenCalledWith('searchFailed', {
+    detail: { searchValue: 'Paris', error: new Error('Places unavailable'), isSuggestion: true },
+  });
 
   google.importLibrary.mockReset().mockRejectedValueOnce(new Error('Library unavailable'));
   const secondProvider = setupProvider();
@@ -380,14 +396,40 @@ it('swallows selection failures, leaves the map callback untouched, and rotates 
     fetchFields: jest.fn().mockRejectedValue(new Error('Details unavailable')),
   };
   const prediction = makePrediction('Unavailable', place);
-  const { config, input, onSelect } = setupProvider();
-  await config.data.src('Una');
+  const { input, onSelect, provider, type } = setupProvider();
+  const dispatchEvent = jest.fn();
+  provider.setParent({ dispatchEvent } as any);
+  await type('Una');
   input.dispatchEvent(new CustomEvent('selection', { detail: { selection: { value: { prediction } } } }));
   await flushPromises();
   expect(onSelect).not.toHaveBeenCalled();
+  expect(dispatchEvent.mock.calls).toEqual([
+    [
+      'searchFailed',
+      { detail: { searchValue: 'Unavailable', error: new Error('Details unavailable'), isSuggestion: false } },
+    ],
+  ]);
 
-  await config.data.src('Retry');
+  await type('Retry');
   expect(google.SessionToken).toHaveBeenCalledTimes(2);
+});
+
+it('does not report an error of the page itself as a failed search', async () => {
+  setupGoogle();
+  const place = {
+    formattedAddress: 'Paris, France',
+    location: { lat: 48.8566, lng: 2.3522 },
+    fetchFields: jest.fn().mockResolvedValue(undefined),
+  };
+  const { input, onSelect, provider } = setupProvider();
+  const dispatchEvent = jest.fn();
+  provider.setParent({ dispatchEvent } as any);
+  onSelect.mockRejectedValue(new Error('Bug in the page'));
+  const selection = { value: { prediction: makePrediction('Paris', place) } };
+  input.dispatchEvent(new CustomEvent('selection', { detail: { selection } }));
+  await flushPromises();
+  expect(onSelect).toHaveBeenCalled();
+  expect(dispatchEvent).not.toHaveBeenCalled();
 });
 
 it.each([
@@ -414,16 +456,19 @@ it.each([
     fetchFields,
   };
   const prediction = makePrediction('Paris', place);
-  const { config, input } = setupProvider();
+  const { config, input, provider, type } = setupProvider();
+  const dispatchEvent = jest.fn();
+  provider.setParent({ dispatchEvent } as any);
   await config.data.src('Par');
   input.dispatchEvent(new CustomEvent('selection', { detail: { selection: { value: { prediction } } } }));
   await flushPromises();
 
-  await config.data.src('New query');
+  await type('New query');
   expect(google.SessionToken).toHaveBeenCalledTimes(2);
 
   settle(settleDetails!, rejectDetails!);
   await flushPromises();
+  expect(dispatchEvent).not.toHaveBeenCalled();
   await config.data.src('Newer query');
   expect(google.SessionToken).toHaveBeenCalledTimes(2);
 });

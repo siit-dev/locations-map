@@ -18,4 +18,6 @@ export interface AutocompleteProvider {
   start?: (query?: string, results?: AutocompleteResult[]) => void;
   /** Close the message that nothing was found, but not the suggestions. */
   closeNoResults?: () => void;
+  /** Close the suggestions, and forget the ones and the choice that are still loading: something else replaces them. */
+  cancelPending?: () => void;
 }

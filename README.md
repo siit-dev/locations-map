@@ -465,7 +465,7 @@ You can setup autocomplete for the search input field by using the `autocomplete
 
 The library contains a default `Autocomplete` class, using [`@tarekraafat/autocomplete.js`](https://tarekraafat.github.io/autoComplete.js/), but you can create your own autocomplete provider by implementing the `AutocompleteProvider` typescript interface.
 
-When a search finds no location, the optional `start(query, results)` of the provider can say so, and the optional `closeNoResults()` removes that message if some are loaded later.
+When a search finds no location, the optional `start(query, results)` of the provider can say so, and the optional `closeNoResults()` removes that message if some are loaded later. The optional `cancelPending()` is called when a search, a reset or `geolocate()` replaces the suggestions and the choice: close the list, and don't apply what is still loading, or report its errors, after it.
 
 ```javascript
 new LocationsMap(container, {
@@ -529,6 +529,7 @@ There are multiple events dispatched by the location map:
 - `search.locationsMap` (cancelable) - when the search form is submitted, before starting the search
 - `updatingFromSearch.locationsMap` (cancelable) - when search is starting
 - `updatedFromSearch.locationsMap` after search has been done
+- `searchFailed.locationsMap` - when `doSearch()`, which also handles the search form, got an error from the search provider, for example because its service is down. The list and the map keep the previous results, so display a message. `Autocomplete` and `GooglePlacesAutocompleteProvider` also dispatch it: with `isSuggestion: true` in its detail when the suggestions can't be loaded, which then count as empty, and like a search when the details of a chosen Google place can't be loaded. It isn't dispatched for a request that a newer choice, search, reset or `geolocate()` has replaced. A newer text also replaces the suggestions and the details of a chosen place, but not a search that was already submitted. Nor is it dispatched when you call `getSearchResults()` yourself: that promise only rejects
 - `geolocated.locationsMap` (cancelable) - after geolocation has been successful, unless the visitor has searched for a place in the meantime
 - `geolocationFailed.locationsMap` (cancelable) - when `geolocate()` was refused or isn't available. Cancel it to display your own message instead of the browser's alert. The automatic request of `geolocateOnStart` also dispatches it, with `isAutomatic: true` in its detail, but never alerts.
 - `revealLocation.locationsMap` (cancelable) - before the list scrolls to a location
@@ -556,3 +557,9 @@ Starting with version 1.3, the optional packages have been moved to peerDependen
 - leaflet
 - leaflet.markercluster
 - list.js
+
+## French address search
+
+Import `FranceGovSearchProvider` from `@smartimpact-it/locations-map` for cities, postcodes and street addresses in France. It uses the address index of IGN’s Géoplateforme. Credit the [Base Adresse Nationale (BAN)](https://www.data.gouv.fr/datasets/base-adresse-nationale), whose dataset record tracks updates and identifies the [Licence Ouverte 2.0](https://github.com/etalab/licence-ouverte/blob/master/LO.md). Keep your map tile attribution alongside the address credit.
+
+The browser sends the processed address query directly to `https://data.geopf.fr/geocodage/search` when it searches or requests suggestions. IGN receives the browser’s IP address and normal connection metadata. The provider omits credentials and the HTTP referrer and sends no device coordinates. Tell visitors about this flow where they enter an address and in your privacy notice. Browser geolocation and map tiles are separate features with their own data flows.

@@ -35,6 +35,8 @@ export type {
   MapboxClusteredSettingsInterface,
 } from './map-providers/Mapbox/MapboxMapClusteredWrapper';
 
+export { default as FranceGovSearchProvider } from './search-providers/FranceGovSearchProvider';
+export type { FranceGovSearchProviderOptions, FranceGovSearchResult } from './search-providers/FranceGovSearchProvider';
 export { default as NominatimProvider } from './search-providers/NominatimProvider';
 
 export type {
@@ -88,6 +90,7 @@ type GoogleIcon = google.maps.Icon;
 type GoogleInfoWindow = google.maps.InfoWindow;
 export type { MapOptions, GoogleMap, GoogleMarker, GoogleInfoWindow, GoogleIcon };
 
+export { isSameCountry } from './utils/area-utils';
 export { distance } from './utils/locations-utils';
 
 declare global {
@@ -131,6 +134,14 @@ declare global {
     'updatedFromSearch.locationsMap': CustomEvent<{
       locationsMap: LocationsMap;
       result: SearchResult;
+    }>;
+    'searchFailed.locationsMap': CustomEvent<{
+      locationsMap: LocationsMap;
+      searchValue: string;
+      /** What the search provider rejected with. */
+      error: unknown;
+      /** Whether the suggestions failed while the client was typing, and not a search. */
+      isSuggestion: boolean;
     }>;
     'geolocated.locationsMap': CustomEvent<{
       locationsMap: LocationsMap;

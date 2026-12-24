@@ -1,6 +1,6 @@
 {
   "name": "@smartimpact-it/locations-map",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "description": "A library to display locations on a map.",
   "scripts": {
     "watch": "webpack --progress --watch --color --config config/webpack.config.js",
@@ -27,6 +27,7 @@
   "types": "dist/types/index.d.ts",
   "exports": {
     ".": {
+      "types": "./dist/types/index.d.ts",
       "import": "./dist/esm/index.js",
       "require": "./dist/umd/index.js"
     },
