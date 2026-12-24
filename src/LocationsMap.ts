@@ -855,7 +855,7 @@ export default class LocationsMap {
 
     this.searchForm.addEventListener('reset', e => {
       // The text is gone, also when the page handles the rest itself.
-      this.autocompleteProvider?.cancelPending?.();
+      this.#startRequest();
       if (this.dispatchEvent('searchReset')) {
         this.clearUserAddress();
       }

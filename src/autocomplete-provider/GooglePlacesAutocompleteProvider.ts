@@ -280,6 +280,8 @@ export default class GooglePlacesAutocompleteProvider extends Autocomplete {
     } catch (error) {
       if (requestVersion === this.requestVersion) {
         this.reportFailure(error, query, true);
+        // The page can reset the form when it hears about the failure.
+        if (requestVersion !== this.requestVersion) return this.noAnswer();
         this.resetSessionData();
         this.suggestions = [];
         return [];

@@ -533,6 +533,35 @@ describe('suggestions that are still loading', () => {
   const pressEscape = (input: HTMLInputElement) =>
     input.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { keyCode: 27 }));
 
+  it('leave the list closed when the page resets the form because they failed', async () => {
+    const fetchAutocompleteSuggestions = () => Promise.reject(new Error('Service down'));
+    const library = { AutocompleteSessionToken: jest.fn(), AutocompleteSuggestion: { fetchAutocompleteSuggestions } };
+    (globalThis as any).google = { maps: { importLibrary: () => Promise.resolve(library) } };
+    for (const Provider of [Autocomplete, GooglePlacesAutocompleteProvider]) {
+      const mounted = await createSlowMap({
+        autocompleteProvider: new Provider({ debounce: 0, resultsList: { noResults: true } }),
+      });
+      mounted.container.addEventListener('searchFailed.locationsMap', () =>
+        mounted.container.querySelector('form')!.reset(),
+      );
+      await mounted.type('Tokyo');
+      await mounted.requests[0]?.reject('Service down');
+      await flushPromises();
+      expect(mounted.failures).toEqual(['Tokyo']);
+      expect(mounted.isMessageOpen()).toBe(false);
+    }
+  });
+
+  it('do not keep a submitted search alive after a reset that the page handles itself', async () => {
+    const { container, failures, input, map, requests } = await createSlowMap();
+    container.addEventListener('searchReset.locationsMap', event => event.preventDefault());
+    input.value = 'Tokyo';
+    map.doSearch().catch(() => undefined);
+    container.querySelector('form')!.reset();
+    await requests[0].reject('Service down');
+    expect(failures).toEqual([]);
+  });
+
   it('say nothing after the Escape key, which clears the text', async () => {
     const { failures, input, isMessageOpen, requests, type } = await createSlowMap();
     await type('Tokyo');

@@ -78,7 +78,11 @@ export default class Autocomplete implements AutocompleteProvider {
             failure = { error };
           }
           if (request !== this.suggestionsRequest) return this.noAnswer();
-          if (failure) this.reportFailure(failure.error, query, true);
+          if (failure) {
+            this.reportFailure(failure.error, query, true);
+            // The page can reset the form when it hears about the failure.
+            if (request !== this.suggestionsRequest) return this.noAnswer();
+          }
           return suggestions;
         },
         keys: ['title'],
