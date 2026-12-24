@@ -862,6 +862,11 @@ export default class LocationsMap {
     });
 
     if (this.searchInput) {
+      // The choice replaces what is still loading at once, although its own details can take a while. The message that
+      // nothing was found isn't a choice.
+      this.searchInput.addEventListener('selection', ({ detail }) => {
+        if (detail?.selection?.value) this.#requestVersion++;
+      });
       this.autocompleteProvider?.setup({
         getResults: this.getAutocompleteResults,
         searchByArea: !!this.settings.searchByArea,

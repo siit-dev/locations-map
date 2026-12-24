@@ -651,6 +651,29 @@ describe('suggestions that are still loading', () => {
       }
     });
 
+    it('replace an older search and position as soon as a place is chosen', async () => {
+      const givePosition = mockPosition();
+      const { choose, details, failures, map, requests } = await createGoogleMap();
+      const position = map.geolocate();
+      await choose();
+      givePosition();
+      await position;
+      expect(map.hasClientAddress).toBe(false);
+      details[0].reject(new Error('Service down'));
+      await flushPromises();
+      expect(failures).toEqual(['Lille']);
+
+      const mounted = await createGoogleMap();
+      mounted.input.value = 'Tokyo';
+      mounted.map.doSearch().catch(() => undefined);
+      await mounted.choose();
+      mounted.details[0].reject(new Error('Service down'));
+      await flushPromises();
+      await mounted.requests[0].reject('Service down');
+      expect(mounted.failures).toEqual(['Lille']);
+      expect(requests).toEqual([]);
+    });
+
     it('report the details of a chosen place that nothing replaced', async () => {
       const { choose, details, failures } = await createGoogleMap();
       await choose();
