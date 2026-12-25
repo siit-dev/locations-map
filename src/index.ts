@@ -132,6 +132,14 @@ declare global {
       locationsMap: LocationsMap;
       result: SearchResult;
     }>;
+    'searchFailed.locationsMap': CustomEvent<{
+      locationsMap: LocationsMap;
+      searchValue: string;
+      /** What the search provider rejected with. */
+      error: unknown;
+      /** Whether the suggestions failed while the client was typing, and not a search. */
+      isSuggestion: boolean;
+    }>;
     'geolocated.locationsMap': CustomEvent<{
       locationsMap: LocationsMap;
       position: GeolocationPosition;

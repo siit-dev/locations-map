@@ -113,6 +113,8 @@ export default class GooglePlacesAutocompleteProvider extends Autocomplete {
       selector: () => this.input,
     });
 
+    this.allowStart();
+
     const onSelection = (event: Event) => {
       const { selection, event: original } = (
         event as CustomEvent<{
@@ -132,6 +134,7 @@ export default class GooglePlacesAutocompleteProvider extends Autocomplete {
     const onInput = () => {
       // An edit supersedes a selection immediately, before the next debounced request.
       this.requestVersion++;
+      this.isCancelled = false;
       this.autocomplete.close?.();
       if (!input.value.trim()) {
         this.resetSession();
@@ -141,13 +144,12 @@ export default class GooglePlacesAutocompleteProvider extends Autocomplete {
       // Tab and pointer selection can move focus while Details is still loading.
       if (this.pendingSelection !== this.requestVersion) this.resetSession();
     };
-    const resetOnFormReset = () => this.resetSession();
+    const resetOnFormReset = () => this.cancelPending();
     // Enter submits the form to the geocoder fallback without blurring the input, so blur alone misses it.
     const resetOnFormSubmit = () => {
-      this.autocomplete.close?.();
-      this.resetSession();
+      this.cancelPending();
     };
-    const resetOnClear = () => this.resetSession();
+    const resetOnClear = () => this.cancelPending();
     const hideAttribution = () => {
       this.autocomplete.cursor = -1;
       this.removeAttribution();
@@ -171,6 +173,12 @@ export default class GooglePlacesAutocompleteProvider extends Autocomplete {
     };
 
     return this;
+  };
+
+  cancelPending = (): void => {
+    this.resetSession();
+    this.isCancelled = true;
+    this.autocomplete?.close?.();
   };
 
   private composeResultsListElement =
@@ -231,6 +239,7 @@ export default class GooglePlacesAutocompleteProvider extends Autocomplete {
   };
 
   private getSuggestions = async (query: string): Promise<GooglePlacesPredictionItem[]> => {
+    if (this.isCancelled) return this.noAnswer();
     if (!query.trim()) {
       this.resetSession();
       return [];
@@ -242,7 +251,7 @@ export default class GooglePlacesAutocompleteProvider extends Autocomplete {
     try {
       const places = await this.loadPlacesLibrary();
       if (requestVersion !== this.requestVersion) {
-        return this.suggestions;
+        return this.noAnswer();
       }
 
       this.sessionToken ||= new places.AutocompleteSessionToken();
@@ -254,7 +263,7 @@ export default class GooglePlacesAutocompleteProvider extends Autocomplete {
       });
 
       if (requestVersion !== this.requestVersion) {
-        return this.suggestions;
+        return this.noAnswer();
       }
 
       const results = (response.suggestions || [])
@@ -268,13 +277,16 @@ export default class GooglePlacesAutocompleteProvider extends Autocomplete {
 
       this.suggestions = results;
       return results;
-    } catch (_error) {
+    } catch (error) {
       if (requestVersion === this.requestVersion) {
+        this.reportFailure(error, query, true);
+        // The page can reset the form when it hears about the failure.
+        if (requestVersion !== this.requestVersion) return this.noAnswer();
         this.resetSessionData();
         this.suggestions = [];
         return [];
       }
-      return this.suggestions;
+      return this.noAnswer();
     }
   };
 
@@ -283,15 +295,23 @@ export default class GooglePlacesAutocompleteProvider extends Autocomplete {
     onSelect: (selected: SearchResult) => any | void,
     searchByArea: boolean,
   ): Promise<void> => {
-    const selectionVersion = ++this.requestVersion;
+    this.cancelPending();
+    const selectionVersion = this.requestVersion;
     this.pendingSelection = selectionVersion;
-    this.resetSessionData();
 
     try {
       const place = prediction.toPlace();
       const fields = ['location', 'formattedAddress'];
       if (searchByArea) fields.push('viewport', 'addressComponents');
-      await place.fetchFields({ fields });
+      try {
+        await place.fetchFields({ fields });
+      } catch (error) {
+        // The list and the map stay as they are, so the page has to say why. A newer choice or text doesn't care.
+        if (selectionVersion === this.requestVersion) {
+          this.reportFailure(error, prediction.text?.text || this.input?.value, false);
+        }
+        return;
+      }
 
       // A second selection supersedes this one while its details are loading.
       if (selectionVersion !== this.requestVersion) {
@@ -309,7 +329,7 @@ export default class GooglePlacesAutocompleteProvider extends Autocomplete {
         await onSelect(result);
       }
     } catch (_error) {
-      // Places failures should not reject autoComplete.js event handling or move the map.
+      // An error of the page's own callback should not reject autoComplete.js event handling.
     } finally {
       if (this.pendingSelection === selectionVersion) this.pendingSelection = undefined;
       if (selectionVersion === this.requestVersion) {

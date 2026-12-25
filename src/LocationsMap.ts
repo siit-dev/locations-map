@@ -854,12 +854,19 @@ export default class LocationsMap {
     });
 
     this.searchForm.addEventListener('reset', e => {
+      // The text is gone, also when the page handles the rest itself.
+      this.#startRequest();
       if (this.dispatchEvent('searchReset')) {
         this.clearUserAddress();
       }
     });
 
     if (this.searchInput) {
+      // The choice replaces what is still loading at once, although its own details can take a while. The message that
+      // nothing was found isn't a choice.
+      this.searchInput.addEventListener('selection', ({ detail }) => {
+        if (detail?.selection?.value) this.#requestVersion++;
+      });
       this.autocompleteProvider?.setup({
         getResults: this.getAutocompleteResults,
         searchByArea: !!this.settings.searchByArea,
@@ -1230,10 +1237,18 @@ export default class LocationsMap {
   };
 
   /**
+   * Replace everything that is still loading: the search, the position, the suggestions and the chosen suggestion.
+   */
+  #startRequest = (): number => {
+    this.autocompleteProvider?.cancelPending?.();
+    return ++this.#requestVersion;
+  };
+
+  /**
    * trigger geolocation
    */
   geolocate = (): Promise<GeolocationPosition> => {
-    const request = ++this.#requestVersion;
+    const request = this.#startRequest();
     return new Promise((resolve, reject) => {
       if (navigator.geolocation) {
         navigator.geolocation.getCurrentPosition(
@@ -1337,7 +1352,7 @@ export default class LocationsMap {
    */
   doSearch = async () => {
     const searchValue = this.searchInput ? this.searchInput.value : '';
-    const request = ++this.#requestVersion;
+    const request = this.#startRequest();
     this.#isNothingFound = false;
 
     if (!searchValue.trim().length && this.settings.searchByArea) {
@@ -1357,9 +1372,17 @@ export default class LocationsMap {
 
       this.updateContent();
     } else {
-      const results = this.autocompleteProvider?.getResults
-        ? await this.autocompleteProvider.getResults(searchValue)
-        : await this.getAutocompleteResults(searchValue);
+      let results: AutocompleteResult[];
+      try {
+        results = this.autocompleteProvider?.getResults
+          ? await this.autocompleteProvider.getResults(searchValue)
+          : await this.getAutocompleteResults(searchValue);
+      } catch (error) {
+        if (request === this.#requestVersion) {
+          this.dispatchEvent('searchFailed', { detail: { searchValue, error, isSuggestion: false } });
+        }
+        throw error;
+      }
       if (request !== this.#requestVersion) return;
 
       // Without locations near any of the places, the list and the map show it too, instead of the previous results.
@@ -1431,7 +1454,7 @@ export default class LocationsMap {
     }
 
     if (this.hasClientAddress) this.#revealedId = null;
-    this.#requestVersion++;
+    this.#startRequest();
     this.#isNothingFound = false;
     this.#searchResult = null;
     this.#isMapFollowingResults = false;

@@ -3,7 +3,7 @@ jest.mock('leaflet/dist/images/marker-icon.png', () => 'marker-icon');
 jest.mock('leaflet/dist/images/marker-icon-2x.png', () => 'marker-icon-2x');
 jest.mock('leaflet/dist/images/marker-shadow.png', () => 'marker-shadow');
 
-import { Autocomplete, GoogleMapsGeocoderProvider, LocationsMap } from '../src';
+import { Autocomplete, GoogleMapsGeocoderProvider, GooglePlacesAutocompleteProvider, LocationsMap } from '../src';
 
 // The geocoder and the browser answer when the test says so, in any order.
 const flushPromises = () => new Promise<void>(resolve => setTimeout(resolve, 0));
@@ -319,4 +319,418 @@ it('closes the popup of the previous search, with or without the search by area'
     givePosition();
     expect(map.selectedMarker).toBeNull();
   }
+});
+
+describe('a search that fails', () => {
+  const createFailingMap = async () => {
+    const failures: any[] = [];
+    const rejections: Record<string, () => Promise<void>> = {};
+    const search = (query: string) =>
+      new Promise<any[]>((_, reject) => {
+        rejections[query] = () => {
+          reject(new Error('Service down'));
+          return flushPromises();
+        };
+      });
+    const mounted = await createMap({
+      searchProvider: { search, searchZip: search, getAutocompleteData: () => [] },
+      autocompleteProvider: new Autocomplete({ debounce: 0, resultsList: { noResults: true } }),
+    });
+    mounted.container.addEventListener('searchFailed.locationsMap', ({ detail }) => {
+      const { searchValue, isSuggestion, error } = detail;
+      failures.push([searchValue, isSuggestion, (error as Error).message]);
+    });
+    return { ...mounted, failures, rejections };
+  };
+
+  it('is reported once, and rejects as before', async () => {
+    const { failures, ids, rejections, submit } = await createFailingMap();
+    const before = ids();
+    const result = submit('Lille').catch(error => error.message);
+    await rejections.Lille();
+
+    expect(await result).toBe('Service down');
+    expect(failures).toEqual([['Lille', false, 'Service down']]);
+    expect(ids()).toEqual(before);
+  });
+
+  it('is not reported when the client has moved on', async () => {
+    const { failures, rejections, submit } = await createFailingMap();
+    submit('Tokyo').catch(() => undefined);
+    submit('Lille').catch(() => undefined);
+    await rejections.Tokyo();
+    expect(failures).toEqual([]);
+  });
+
+  it('says when only the suggestions failed', async () => {
+    const { container, failures, rejections } = await createFailingMap();
+    const input = container.querySelector('input')!;
+    input.value = 'Lille';
+    input.dispatchEvent(new Event('input'));
+    await flushPromises();
+    await flushPromises();
+    await rejections.Lille();
+    expect(failures).toEqual([['Lille', true, 'Service down']]);
+  });
+
+  it('leaves the suggestions for a newer text alone, as any late answer does', async () => {
+    const failures: unknown[] = [];
+    const answers: Record<string, { resolve: (names: string[]) => Promise<void>; reject: () => Promise<void> }> = {};
+    let results: any[] = [];
+    const search = (query: string) =>
+      new Promise<any[]>((resolve, reject) => {
+        answers[query] = {
+          resolve: names => {
+            results = names.map(name => ({ ...LILLE, name }));
+            resolve(results);
+            return flushPromises();
+          },
+          reject: () => {
+            reject(new Error('Service down'));
+            return flushPromises();
+          },
+        };
+      });
+    const { container } = await createMap({
+      searchProvider: {
+        search,
+        searchZip: search,
+        getAutocompleteData: () => results.map(result => ({ title: result.name, result })),
+      },
+      autocompleteProvider: new Autocomplete({ debounce: 0, threshold: 2 }),
+    });
+    const listbox = () => container.querySelector('[role="listbox"]')!;
+    container.addEventListener('searchFailed.locationsMap', ({ detail }) => {
+      failures.push(detail.searchValue);
+    });
+    const input = container.querySelector('input')!;
+    const type = async (value: string) => {
+      input.value = value;
+      input.dispatchEvent(new Event('input'));
+      await flushPromises();
+      await flushPromises();
+    };
+    const titles = () => Array.from(container.querySelectorAll('[role="option"]'), ({ textContent }) => textContent);
+
+    await type('Lil');
+    await type('Lill');
+    await type('Lille');
+    await answers.Lille.resolve(['Lille', 'Lillers']);
+    // The second suggestion stays the one that Enter applies.
+    const press = (key: string, keyCode: number) =>
+      input.dispatchEvent(new KeyboardEvent('keydown', { key, keyCode, cancelable: true }));
+    press('ArrowDown', 40);
+    press('ArrowDown', 40);
+    const chosen = input.getAttribute('aria-activedescendant');
+    expect(chosen).toBeTruthy();
+    await answers.Lill.resolve(['Lilliputia']);
+    await answers.Lil.reject();
+    expect(titles()).toEqual(['Lille', 'Lillers']);
+    expect(input.getAttribute('aria-activedescendant')).toBe(chosen);
+    expect(failures).toEqual([]);
+
+    // An answer that comes after a choice, or after the text was emptied, leaves the list closed.
+    await type('Arr');
+    await type('Arra');
+    await answers.Arra.resolve(['Arras']);
+    await type('Arras');
+    press('ArrowDown', 40);
+    press('Enter', 13);
+    await flushPromises();
+    expect(listbox().hasAttribute('hidden')).toBe(true);
+    await answers.Arras.resolve(['Arras']);
+    expect(listbox().hasAttribute('hidden')).toBe(true);
+    await type('Lil');
+    input.value = 'Arras';
+    input.dispatchEvent(new Event('input'));
+    // Before the suggestions for the new text are even asked for.
+    answers.Lil.reject();
+    await flushPromises();
+    expect(failures).toEqual([]);
+    await type('Tok');
+    await type('');
+    await answers.Tok.resolve(['Tokyo']);
+    expect(listbox().hasAttribute('hidden')).toBe(true);
+  });
+});
+
+describe('suggestions that are still loading', () => {
+  const createSlowMap = async (settings: Record<string, any> = {}) => {
+    const requests: Record<'resolve' | 'reject', (value: any) => Promise<void>>[] = [];
+    let results: any[] = [];
+    const search = () =>
+      new Promise<any[]>((resolve, reject) =>
+        requests.push({
+          resolve: places => {
+            results = places;
+            resolve(places);
+            return flushPromises();
+          },
+          reject: message => {
+            reject(new Error(message));
+            return flushPromises();
+          },
+        }),
+      );
+    const mounted = await createMap({
+      searchProvider: {
+        search,
+        searchZip: search,
+        getAutocompleteData: () => results.map(result => ({ title: result.name, result })),
+      },
+      autocompleteProvider: new Autocomplete({ debounce: 0, resultsList: { noResults: true } }),
+      ...settings,
+    });
+    const failures: unknown[] = [];
+    mounted.container.addEventListener('searchFailed.locationsMap', ({ detail }) => {
+      failures.push(detail.searchValue);
+    });
+    const input = mounted.container.querySelector('input')!;
+    const type = async (value: string) => {
+      input.value = value;
+      input.dispatchEvent(new Event('input'));
+      await flushPromises();
+      await flushPromises();
+    };
+    return { ...mounted, failures, input, requests, type };
+  };
+  type SlowMap = Awaited<ReturnType<typeof createSlowMap>>;
+
+  const replacements: Record<string, (mounted: SlowMap) => Promise<void>> = {
+    'a search': async ({ container, requests }) => {
+      container.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+      await requests[requests.length - 1].resolve([LILLE]);
+    },
+    'a reset': async ({ container }) => container.querySelector('form')!.reset(),
+    'a reset that the page handles itself': async ({ container }) => {
+      container.addEventListener('searchReset.locationsMap', event => event.preventDefault());
+      container.querySelector('form')!.reset();
+    },
+    'a position': async ({ map }) => {
+      const givePosition = mockPosition();
+      const position = map.geolocate();
+      givePosition();
+      await position;
+    },
+  };
+
+  it.each(Object.keys(replacements))('say nothing after %s', async name => {
+    for (const answer of ['reject', 'resolve'] as const) {
+      const mounted = await createSlowMap();
+      await mounted.type('Tokyo');
+      expect(mounted.requests).toHaveLength(1);
+      await replacements[name](mounted);
+
+      await mounted.requests[0][answer](answer === 'resolve' ? [TOKYO] : 'Service down');
+
+      expect(mounted.failures).toEqual([]);
+      expect(mounted.isMessageOpen()).toBe(false);
+    }
+  });
+
+  const select = (input: HTMLInputElement, value: Record<string, any>) =>
+    input.dispatchEvent(new CustomEvent('selection', { detail: { selection: { value } } }));
+  const pressEscape = (input: HTMLInputElement) =>
+    input.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { keyCode: 27 }));
+
+  it('leave the list closed when the page resets the form because they failed', async () => {
+    const fetchAutocompleteSuggestions = () => Promise.reject(new Error('Service down'));
+    const library = { AutocompleteSessionToken: jest.fn(), AutocompleteSuggestion: { fetchAutocompleteSuggestions } };
+    (globalThis as any).google = { maps: { importLibrary: () => Promise.resolve(library) } };
+    for (const Provider of [Autocomplete, GooglePlacesAutocompleteProvider]) {
+      const mounted = await createSlowMap({
+        autocompleteProvider: new Provider({ debounce: 0, resultsList: { noResults: true } }),
+      });
+      mounted.container.addEventListener('searchFailed.locationsMap', () =>
+        mounted.container.querySelector('form')!.reset(),
+      );
+      await mounted.type('Tokyo');
+      await mounted.requests[0]?.reject('Service down');
+      await flushPromises();
+      expect(mounted.failures).toEqual(['Tokyo']);
+      expect(mounted.isMessageOpen()).toBe(false);
+    }
+  });
+
+  it('close with a reset, also one that answers the failure of newer suggestions', async () => {
+    const { container, input, isMessageOpen, requests, type } = await createSlowMap();
+    container.addEventListener('searchFailed.locationsMap', () => container.querySelector('form')!.reset());
+    await type('Lil');
+    await requests[0].resolve([LILLE]);
+    expect(isMessageOpen()).toBe(true);
+    await type('Lill');
+    await requests[1].reject('Service down');
+    expect(input.value).toBe('');
+    expect(isMessageOpen()).toBe(false);
+  });
+
+  it('go on loading when the message for no results is selected', async () => {
+    const { failures, input, requests, type } = await createSlowMap();
+    await type('Nowhere');
+    await requests[0].resolve([]);
+    await type('Lille');
+    input.dispatchEvent(new CustomEvent('selection', { detail: { selection: { value: undefined } } }));
+    await requests[1].reject('Service down');
+    expect(failures).toEqual(['Lille']);
+  });
+
+  it('do not keep a submitted search alive after a reset that the page handles itself', async () => {
+    const { container, failures, input, map, requests } = await createSlowMap();
+    container.addEventListener('searchReset.locationsMap', event => event.preventDefault());
+    input.value = 'Tokyo';
+    map.doSearch().catch(() => undefined);
+    container.querySelector('form')!.reset();
+    await requests[0].reject('Service down');
+    expect(failures).toEqual([]);
+  });
+
+  it('say nothing after the Escape key, which clears the text', async () => {
+    const { failures, input, isMessageOpen, requests, type } = await createSlowMap();
+    await type('Tokyo');
+    pressEscape(input);
+    await requests[0].reject('Service down');
+    expect(failures).toEqual([]);
+    expect(isMessageOpen()).toBe(false);
+  });
+
+  it.each([
+    ...Object.entries(replacements),
+    ['the Escape key', async ({ input }: SlowMap) => void pressEscape(input)],
+    [
+      'a choice',
+      async ({ input }: SlowMap) => {
+        const place = { location: { lat: 1, lng: 1 }, fetchFields: () => Promise.resolve() };
+        select(input, { result: LILLE, prediction: { text: { text: 'Lille' }, toPlace: () => place } });
+      },
+    ],
+  ] as [string, (mounted: SlowMap) => Promise<void>][])(
+    'are not even requested when %s comes right after a key',
+    async (_name, replace) => {
+      const fetchAutocompleteSuggestions = jest.fn(() => Promise.reject(new Error('Service down')));
+      const library = { AutocompleteSessionToken: jest.fn(), AutocompleteSuggestion: { fetchAutocompleteSuggestions } };
+      (globalThis as any).google = { maps: { importLibrary: () => Promise.resolve(library) } };
+      const wait = () => new Promise(resolve => setTimeout(resolve, 60));
+      for (const Provider of [Autocomplete, GooglePlacesAutocompleteProvider]) {
+        const mounted = await createSlowMap({ autocompleteProvider: new Provider({ debounce: 30 }) });
+        const count = () => mounted.requests.length + fetchAutocompleteSuggestions.mock.calls.length;
+        fetchAutocompleteSuggestions.mockClear();
+        await mounted.type('Tokyo');
+        await replace(mounted);
+        const before = count();
+        await wait();
+        expect(count()).toBe(before);
+        expect(mounted.failures).toEqual([]);
+
+        // The client types again, or the page opens the suggestions itself.
+        await mounted.type('Arras');
+        await wait();
+        expect(count()).toBe(before + 1);
+        mounted.map.clearUserAddress();
+        (mounted.map as any).autocompleteProvider.autocomplete.start('Arras');
+        await flushPromises();
+        expect(count()).toBe(before + 2);
+      }
+    },
+  );
+
+  it('still report a failure for a text typed after the search', async () => {
+    const mounted = await createSlowMap();
+    await mounted.type('Tokyo');
+    await replacements['a search'](mounted);
+    await mounted.type('Arras');
+    await mounted.requests[2].reject('Service down');
+    expect(mounted.failures).toEqual(['Arras']);
+  });
+
+  describe('from Google Places', () => {
+    const createGoogleMap = async () => {
+      const details: Record<'resolve' | 'reject', (value?: any) => void>[] = [];
+      const suggestions: Record<'resolve' | 'reject', (value?: any) => void>[] = [];
+      const defer = (list: typeof details) => () =>
+        new Promise<any>((resolve, reject) => list.push({ resolve, reject }));
+      const place = {
+        location: { lat: LILLE.latitude, lng: LILLE.longitude },
+        formattedAddress: 'Lille',
+        fetchFields: defer(details),
+      };
+      const library = {
+        AutocompleteSessionToken: jest.fn(),
+        AutocompleteSuggestion: { fetchAutocompleteSuggestions: defer(suggestions) },
+      };
+      (globalThis as any).google = { maps: { importLibrary: () => Promise.resolve(library) } };
+      const mounted = await createSlowMap({
+        autocompleteProvider: new GooglePlacesAutocompleteProvider({ debounce: 0, resultsList: { noResults: true } }),
+      });
+      const choose = async () => {
+        await mounted.type('Lil');
+        suggestions[0].resolve({
+          suggestions: [{ placePrediction: { text: { text: 'Lille' }, toPlace: () => place } }],
+        });
+        await flushPromises();
+        [40, 13].forEach(keyCode =>
+          mounted.input.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { keyCode })),
+        );
+        expect(details).toHaveLength(1);
+      };
+      return { ...mounted, choose, details, suggestions };
+    };
+
+    it.each(Object.keys(replacements))('say nothing after %s', async name => {
+      for (const answer of ['reject', 'resolve'] as const) {
+        const mounted = await createGoogleMap();
+        await mounted.type('Tokyo');
+        expect(mounted.suggestions).toHaveLength(1);
+        await replacements[name](mounted);
+        mounted.suggestions[0][answer](answer === 'resolve' ? { suggestions: [] } : new Error('Service down'));
+        await flushPromises();
+        expect(mounted.failures).toEqual([]);
+        expect(mounted.isMessageOpen()).toBe(false);
+      }
+    });
+
+    it.each(Object.keys(replacements))('forget the chosen place after %s', async name => {
+      for (const answer of ['reject', 'resolve'] as const) {
+        const mounted = await createGoogleMap();
+        await mounted.choose();
+        await replacements[name](mounted);
+        const updated = jest.fn();
+        mounted.container.addEventListener('updatedFromSearch.locationsMap', updated);
+        mounted.details[0][answer](new Error('Service down'));
+        await flushPromises();
+        expect(mounted.failures).toEqual([]);
+        expect(updated).not.toHaveBeenCalled();
+      }
+    });
+
+    it('replace an older search and position as soon as a place is chosen', async () => {
+      const givePosition = mockPosition();
+      const { choose, details, failures, map, requests } = await createGoogleMap();
+      const position = map.geolocate();
+      await choose();
+      givePosition();
+      await position;
+      expect(map.hasClientAddress).toBe(false);
+      details[0].reject(new Error('Service down'));
+      await flushPromises();
+      expect(failures).toEqual(['Lille']);
+
+      const mounted = await createGoogleMap();
+      mounted.input.value = 'Tokyo';
+      mounted.map.doSearch().catch(() => undefined);
+      await mounted.choose();
+      mounted.details[0].reject(new Error('Service down'));
+      await flushPromises();
+      await mounted.requests[0].reject('Service down');
+      expect(mounted.failures).toEqual(['Lille']);
+      expect(requests).toEqual([]);
+    });
+
+    it('report the details of a chosen place that nothing replaced', async () => {
+      const { choose, details, failures } = await createGoogleMap();
+      await choose();
+      details[0].reject(new Error('Service down'));
+      await flushPromises();
+      expect(failures).toEqual(['Lille']);
+    });
+  });
 });
