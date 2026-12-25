@@ -557,3 +557,9 @@ Starting with version 1.3, the optional packages have been moved to peerDependen
 - leaflet
 - leaflet.markercluster
 - list.js
+
+## French address search
+
+Import `FranceGovSearchProvider` from `@smartimpact-it/locations-map` for cities, postcodes and street addresses in France. It uses the address index of IGN’s Géoplateforme. Credit the [Base Adresse Nationale (BAN)](https://www.data.gouv.fr/datasets/base-adresse-nationale), whose dataset record tracks updates and identifies the [Licence Ouverte 2.0](https://github.com/etalab/licence-ouverte/blob/master/LO.md). Keep your map tile attribution alongside the address credit.
+
+The browser sends the processed address query directly to `https://data.geopf.fr/geocodage/search` when it searches or requests suggestions. IGN receives the browser’s IP address and normal connection metadata. The provider omits credentials and the HTTP referrer and sends no device coordinates. Tell visitors about this flow where they enter an address and in your privacy notice. Browser geolocation and map tiles are separate features with their own data flows.

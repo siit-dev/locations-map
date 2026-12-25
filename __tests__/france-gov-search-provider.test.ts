@@ -100,7 +100,13 @@ it('finds the towns and the addresses of the Géoplateforme', async () => {
 
   const [url] = getRequests(fetch);
   expect(url.origin + url.pathname).toBe('https://data.geopf.fr/geocodage/search');
-  expect(Object.fromEntries(url.searchParams)).toEqual({ q: 'Lyon', limit: '10' });
+  expect(fetch.mock.calls[0][1]).toEqual({
+    method: 'GET',
+    credentials: 'omit',
+    referrerPolicy: 'no-referrer',
+    headers: { Accept: 'application/json' },
+  });
+  expect(Object.fromEntries(url.searchParams)).toEqual({ q: 'Lyon', index: 'address', limit: '10' });
   expect(results).toEqual([
     { latitude: 45.758, longitude: 4.835, name: 'Lyon', originalInfo: lyonResponse.features[0] },
     {
@@ -119,7 +125,12 @@ it('encodes the text and keeps the type of the options', async () => {
   await new FranceGovSearchProvider({ type: 'street' }).search('Marché & Hôtel #2, Lyon');
 
   const [url] = getRequests(fetch);
-  expect(Object.fromEntries(url.searchParams)).toEqual({ q: 'Marché & Hôtel #2, Lyon', limit: '10', type: 'street' });
+  expect(Object.fromEntries(url.searchParams)).toEqual({
+    q: 'Marché & Hôtel #2, Lyon',
+    index: 'address',
+    limit: '10',
+    type: 'street',
+  });
   expect(url.hash).toBe('');
 });
 
@@ -130,7 +141,12 @@ it('finds the towns of a postcode, without its streets', async () => {
 
   const [url] = getRequests(fetch);
   expect(url.origin + url.pathname).toBe('https://data.geopf.fr/geocodage/search');
-  expect(Object.fromEntries(url.searchParams)).toEqual({ q: '69003', limit: '10', type: 'municipality' });
+  expect(Object.fromEntries(url.searchParams)).toEqual({
+    q: '69003',
+    index: 'address',
+    limit: '10',
+    type: 'municipality',
+  });
   expect(result).toMatchObject({ latitude: 45.751578, longitude: 4.869577, name: 'Lyon 3e Arrondissement' });
 });
 

@@ -13,6 +13,7 @@ export interface FranceGovSearchResult {
     city: string;
     context: string;
     postcode: string;
+    depcode?: string;
     name: string;
     housenumber?: string;
     street?: string;
@@ -41,9 +42,9 @@ export default class FranceGovSearchProvider implements SearchProvider {
   _callAPI = async (url: string): Promise<SearchResult[]> => {
     return fetch(url, {
       method: 'GET',
-      headers: {
-        'Content-Type': 'application/json',
-      },
+      credentials: 'omit',
+      referrerPolicy: 'no-referrer',
+      headers: { Accept: 'application/json' },
     })
       .then(response => (response.status === 200 ? response.json() : Promise.reject(response)))
       .then(data => {
@@ -96,7 +97,7 @@ export default class FranceGovSearchProvider implements SearchProvider {
       return [];
     }
 
-    const parameters = new URLSearchParams({ q: query, limit: '10', ...(type && { type }) });
+    const parameters = new URLSearchParams({ q: query, index: 'address', limit: '10', ...(type && { type }) });
     return this._callAPI(`https://data.geopf.fr/geocodage/search?${parameters}`);
   };
 
