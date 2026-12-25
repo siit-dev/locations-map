@@ -24,6 +24,12 @@ export interface FranceGovSearchProviderOptions {
   type?: string;
 }
 
+/**
+ * Search for addresses in France with the public geocoding service of the Géoplateforme (IGN). It needs no key and
+ * accepts 50 requests per second from each IP address.
+ *
+ * @see https://data.geopf.fr/geocodage/openapi
+ */
 export default class FranceGovSearchProvider implements SearchProvider {
   results: SearchResult[] = [];
   type: string | null = null;
@@ -33,7 +39,7 @@ export default class FranceGovSearchProvider implements SearchProvider {
   }
 
   _callAPI = async (url: string): Promise<SearchResult[]> => {
-    return fetch(window.location.protocol + url, {
+    return fetch(url, {
       method: 'GET',
       headers: {
         'Content-Type': 'application/json',
@@ -68,14 +74,41 @@ export default class FranceGovSearchProvider implements SearchProvider {
       });
   };
 
-  search = async (searchFor: string): Promise<SearchResult[]> => {
-    const url = `//api-adresse.data.gouv.fr/search/?q=${searchFor}&limit=10` + (this.type ? `&type=${this.type}` : '');
-    return this._callAPI(url);
+  protected searchAddresses = async (searchFor: string, type: string | null): Promise<SearchResult[]> => {
+    // The service answers with an error to a text that is shorter than 3 characters or longer than 200, or that doesn't
+    // start with a letter or a number. It only counts modern letters that have a capital and a small form, and not
+    // emoji or many other signs, so everything else is left out before the text is measured.
+    const query = searchFor
+      // Before the normalization, which writes some signs as several characters, for example "™" and "…".
+      .replace(/(?![\x20-\x7E])[\p{No}\p{S}]/gu, '')
+      // Other punctuation still separates words.
+      .replace(/(?![\x20-\x7E’])[\p{P}\p{Z}\p{Cc}]/gu, ' ')
+      .normalize('NFKC')
+      .replace(/\p{M}/gu, '')
+      // Latin, Greek and Cyrillic.
+      .replace(/[^\x20-\x7E’\u00C0-\u052F\u1E00-\u1FFF]|[^\x20-\x7E’\p{Changes_When_Casemapped}]/gu, '')
+      .replace(/^[^\d\p{Changes_When_Casemapped}]+/u, '')
+      // It writes some letters as two, for example "œ", and then counts both.
+      .slice(0, 190)
+      .trim();
+    if (query.length < 3) {
+      this.results = [];
+      return [];
+    }
+
+    const parameters = new URLSearchParams({ q: query, limit: '10', ...(type && { type }) });
+    return this._callAPI(`https://data.geopf.fr/geocodage/search?${parameters}`);
   };
 
+  search = async (searchFor: string): Promise<SearchResult[]> => {
+    return this.searchAddresses(searchFor, this.type);
+  };
+
+  /**
+   * Search for the towns of a postcode. Without the type, the service also returns its streets.
+   */
   searchZip = (searchFor: string): Promise<SearchResult[]> => {
-    const url = `//franceGovSearch.openstreetmap.org/search?format=json&postalcode=${searchFor}&type=postcode&limit=10`;
-    return this._callAPI(url);
+    return this.searchAddresses(searchFor, 'municipality');
   };
 
   getAutocompleteData = (results = this.results): AutocompleteResult[] => {
